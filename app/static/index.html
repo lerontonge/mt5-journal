@@ -1,356 +1,1507 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="dracula" data-mode="dark">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Trading Journal</title>
-  <meta name="theme-color" content="#282a36" />
-  <meta name="mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-title" content="Journal" />
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png?v=15" />
-  <link rel="shortcut icon" href="/favicon.ico?v=15" />
-  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=15" />
-  <link rel="apple-touch-icon-precomposed" sizes="180x180" href="/apple-touch-icon.png?v=15" />
-  <link rel="manifest" href="/manifest.webmanifest?v=15" />
-  <script>
-    (function () {
-      var themes = { dracula: 1, desk: 1, nord: 1, aurora: 1, amoled: 1 };
-      var fonts = { manrope: "Manrope-Variable.woff2", jakarta: "PlusJakartaSans-Variable.woff2", plex: "IBMPlexSans-Regular.woff2", grotesk: "SpaceGrotesk-Variable.woff2", sora: "Sora-Variable.woff2", inter: "Inter-Regular.woff", system: "" };
-      var theme = "dracula";
-      var mode = "dark";
-      try {
-        var savedTheme = localStorage.getItem("journal-theme");
-        var savedMode = localStorage.getItem("journal-mode");
-        if (themes[savedTheme]) theme = savedTheme;
-        if (savedMode === "light" || savedMode === "dark") mode = savedMode;
-      } catch (error) {}
-      document.documentElement.dataset.theme = theme;
-      document.documentElement.dataset.mode = theme === "amoled" ? "dark" : mode;
-      var font = "manrope";
-      try { var savedFont = localStorage.getItem("journal-font"); if (Object.prototype.hasOwnProperty.call(fonts, savedFont)) font = savedFont; } catch (error) {}
-      document.documentElement.dataset.font = font;
-      if (fonts[font]) {
-        var preload = document.createElement("link");
-        preload.rel = "preload"; preload.as = "font"; preload.crossOrigin = "anonymous";
-        preload.type = fonts[font].slice(-5) === ".woff" ? "font/woff" : "font/woff2";
-        preload.href = "/fonts/" + fonts[font];
-        document.head.appendChild(preload);
-      }
-    })();
-  </script>
-  <link rel="stylesheet" href="/styles.css?v=22" />
-</head>
-<body>
-  <div class="wrap">
-    <header>
-      <div class="head-main">
-        <h1>Trading Journal</h1>
-        <nav id="pages" class="switch pages" aria-label="Pages">
-          <a class="switch-btn on" href="#overview">Overview</a>
-          <a class="switch-btn" href="#log">Trades</a>
-          <a class="switch-btn" href="#watchlist">Watchlist</a>
-          <a class="switch-btn" href="#insights">Insights</a>
-        </nav>
-      </div>
-      <div class="header-side">
-        <div id="account-switch" class="switch" role="group" aria-label="Account"></div>
-        <p id="status" class="status">Connecting to terminals…</p>
-      </div>
-      <a id="settings-link" class="icon-link" href="#settings" aria-label="Settings" title="Settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></a>
-    </header>
-
-    <div id="page-overview">
-    <div class="page-bar">
-      <div id="currency-switch" class="switch currency-switch" role="group" aria-label="Display currency">
-        <button type="button" class="switch-btn" data-currency="base" aria-pressed="true">USD</button>
-        <button type="button" class="switch-btn" data-currency="XCD" aria-pressed="false">XCD</button>
-      </div>
-      <button type="button" class="eye-btn" data-eye-page="overview"></button>
-    </div>
-    <section id="metrics" class="metrics" aria-label="Account totals"></section>
-    <div id="session-date" class="session-date"></div>
-    <section class="session-panel" aria-label="Forex trading sessions">
-      <div class="session-head"><div><h2>Market Sessions</h2><p class="sub">Live session hours · aligned to your local time</p></div><span id="session-market-status" class="session-market-status"></span></div>
-      <div id="session-clocks" class="session-clocks"></div>
-    </section>
-
-    <section class="dashboard" aria-label="Dashboard">
-      <div class="dash-head">
-        <div>
-          <h2>Dashboard</h2>
-          <p class="sub">Closed profit by day, in your local timezone. Click a day to open those trades.</p>
+<html
+  lang="en"
+  data-theme="dracula"
+  data-mode="dark"
+>
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1"
+    />
+    <title>Journal</title>
+    <meta
+      name="theme-color"
+      content="#282a36"
+    />
+    <meta
+      name="mobile-web-app-capable"
+      content="yes"
+    />
+    <meta
+      name="apple-mobile-web-app-capable"
+      content="yes"
+    />
+    <meta
+      name="apple-mobile-web-app-title"
+      content="Journal"
+    />
+    <meta
+      name="apple-mobile-web-app-status-bar-style"
+      content="black-translucent"
+    />
+    <link
+      rel="icon"
+      type="image/png"
+      sizes="32x32"
+      href="/favicon-32.png?v=15"
+    />
+    <link
+      rel="shortcut icon"
+      href="/favicon.ico?v=15"
+    />
+    <link
+      rel="apple-touch-icon"
+      sizes="180x180"
+      href="/apple-touch-icon.png?v=15"
+    />
+    <link
+      rel="apple-touch-icon-precomposed"
+      sizes="180x180"
+      href="/apple-touch-icon.png?v=15"
+    />
+    <link
+      rel="manifest"
+      href="/manifest.webmanifest?v=15"
+    />
+    <script>
+      // Settings follow you between devices: the journal server keeps a copy of these keys. They are copied into
+      // this browser before anything reads them, and every change here is sent back.
+      (function () {
+        var SYNC = [
+          'journal-theme',
+          'journal-mode',
+          'journal-font',
+          'journal-hidden',
+          'journal-hide-balances',
+          'journal-hide-closed',
+          'journal-currency',
+          'journal-review-period',
+          'journal-cumulative-mode',
+          'journal-watch-rate',
+          'journal-watch-sort',
+          'journal-port-currency',
+        ];
+        var synced = {};
+        SYNC.forEach(function (key) {
+          synced[key] = true;
+        });
+        function apply(values) {
+          var changed = false;
+          SYNC.forEach(function (key) {
+            if (!Object.prototype.hasOwnProperty.call(values, key)) return;
+            try {
+              if (localStorage.getItem(key) !== values[key]) {
+                localStorage.setItem(key, values[key]);
+                changed = true;
+              }
+            } catch (error) {}
+          });
+          return changed;
+        }
+        var serverValues = null;
+        try {
+          var request = new XMLHttpRequest();
+          request.open('GET', '/api/settings', false); // before the first paint, so the right theme draws first time
+          request.send();
+          if (request.status === 200)
+            serverValues = JSON.parse(request.responseText).values || {};
+        } catch (error) {}
+        // Changes not yet confirmed by the server survive a reload (and being offline) here.
+        var PENDING = 'journal-sync-pending';
+        var pending = {},
+          timer = null;
+        try {
+          pending = JSON.parse(localStorage.getItem(PENDING) || '{}') || {};
+        } catch (error) {
+          pending = {};
+        }
+        function savePending() {
+          try {
+            Storage.prototype.setItem.call(
+              localStorage,
+              PENDING,
+              JSON.stringify(pending)
+            );
+          } catch (error) {}
+        }
+        function flush() {
+          timer = null;
+          var body = {};
+          Object.keys(pending).forEach(function (key) {
+            body[key] = pending[key];
+          });
+          if (!Object.keys(body).length) return;
+          fetch('/api/settings', {
+            method: 'PUT',
+            keepalive: true,
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ values: body }),
+          })
+            .then(function (response) {
+              if (!response.ok) return;
+              Object.keys(body).forEach(function (key) {
+                if (pending[key] === body[key]) delete pending[key];
+              });
+              savePending();
+            })
+            .catch(function () {});
+        }
+        function queue(key, value) {
+          pending[key] = value;
+          savePending();
+          if (!timer) timer = setTimeout(flush, 150);
+        }
+        if (serverValues) {
+          Object.keys(pending).forEach(function (key) {
+            delete serverValues[key];
+          }); // a change made here but not yet saved wins
+          var keys = Object.keys(serverValues).filter(function (key) {
+            return synced[key];
+          });
+          if (keys.length || Object.keys(pending).length) apply(serverValues);
+          else
+            SYNC.forEach(function (key) {
+              try {
+                var v = localStorage.getItem(key);
+                if (v !== null) queue(key, v);
+              } catch (error) {}
+            }); // first device: share what it has
+          if (Object.keys(pending).length) flush();
+        }
+        try {
+          var setItem = Storage.prototype.setItem,
+            removeItem = Storage.prototype.removeItem;
+          Storage.prototype.setItem = function (key, value) {
+            var before =
+              this === window.localStorage && synced[key]
+                ? this.getItem(key)
+                : undefined;
+            setItem.apply(this, arguments);
+            if (before !== undefined && before !== String(value))
+              queue(key, String(value));
+          };
+          Storage.prototype.removeItem = function (key) {
+            removeItem.apply(this, arguments);
+            if (this === window.localStorage && synced[key]) queue(key, null);
+          };
+        } catch (error) {}
+        window.addEventListener('pagehide', flush);
+        // Coming back to the page (another tab, or the phone waking up): pick up changes made on other devices.
+        document.addEventListener('visibilitychange', function () {
+          if (document.visibilityState !== 'visible') return;
+          fetch('/api/settings', { cache: 'no-store' })
+            .then(function (r) {
+              return r.ok ? r.json() : null;
+            })
+            .then(function (data) {
+              if (
+                data &&
+                !Object.keys(pending).length &&
+                apply(data.values || {})
+              )
+                location.reload();
+            })
+            .catch(function () {});
+        });
+      })();
+      (function () {
+        var themes = { dracula: 1, desk: 1, nord: 1, aurora: 1, amoled: 1 };
+        var fonts = {
+          manrope: 'Manrope-Variable.woff2',
+          jakarta: 'PlusJakartaSans-Variable.woff2',
+          plex: 'IBMPlexSans-Regular.woff2',
+          grotesk: 'SpaceGrotesk-Variable.woff2',
+          sora: 'Sora-Variable.woff2',
+          inter: 'Inter-Regular.woff',
+          system: '',
+        };
+        var theme = 'dracula';
+        var mode = 'dark';
+        try {
+          var savedTheme = localStorage.getItem('journal-theme');
+          var savedMode = localStorage.getItem('journal-mode');
+          if (themes[savedTheme]) theme = savedTheme;
+          if (savedMode === 'light' || savedMode === 'dark') mode = savedMode;
+        } catch (error) {}
+        document.documentElement.dataset.theme = theme;
+        document.documentElement.dataset.mode =
+          theme === 'amoled' ? 'dark' : mode;
+        var font = 'manrope';
+        try {
+          var savedFont = localStorage.getItem('journal-font');
+          if (Object.prototype.hasOwnProperty.call(fonts, savedFont))
+            font = savedFont;
+        } catch (error) {}
+        document.documentElement.dataset.font = font;
+        if (fonts[font]) {
+          var preload = document.createElement('link');
+          preload.rel = 'preload';
+          preload.as = 'font';
+          preload.crossOrigin = 'anonymous';
+          preload.type =
+            fonts[font].slice(-5) === '.woff' ? 'font/woff' : 'font/woff2';
+          preload.href = '/fonts/' + fonts[font];
+          document.head.appendChild(preload);
+        }
+      })();
+    </script>
+    <link
+      rel="stylesheet"
+      href="/styles.css?v=30"
+    />
+  </head>
+  <body>
+    <div class="wrap">
+      <header>
+        <div class="head-main">
+          <h1>Trading Journal</h1>
+          <nav
+            id="pages"
+            class="switch pages"
+            aria-label="Pages"
+          >
+            <a
+              class="switch-btn on"
+              href="#overview"
+              >Overview</a
+            >
+            <a
+              class="switch-btn"
+              href="#log"
+              >Trades</a
+            >
+            <a
+              class="switch-btn"
+              href="#watchlist"
+              >Watchlist</a
+            >
+            <a
+              class="switch-btn"
+              href="#portfolio"
+              >Portfolio</a
+            >
+            <a
+              class="switch-btn"
+              href="#insights"
+              >Insights</a
+            >
+          </nav>
         </div>
-        <div class="month-nav">
-          <button type="button" id="month-prev" class="ghost" aria-label="Previous month">Prev</button>
-          <div class="month-title">
-            <h3 id="month-label"></h3>
-            <p id="month-net" class="month-net"></p>
+        <div class="header-side">
+          <div
+            id="account-switch"
+            class="switch"
+            role="group"
+            aria-label="Account"
+          ></div>
+          <p
+            id="status"
+            class="status"
+          >
+            Connecting to terminals…
+          </p>
+        </div>
+        <a
+          id="settings-link"
+          class="icon-link"
+          href="#settings"
+          aria-label="Settings"
+          title="Settings"
+          ><svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <circle
+              cx="12"
+              cy="12"
+              r="3"
+            />
+            <path
+              d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"
+            /></svg
+        ></a>
+      </header>
+
+      <div id="page-overview">
+        <div class="page-bar">
+          <span
+            id="server-live"
+            class="watch-live server-live"
+            data-state="wait"
+            role="status"
+            ><i aria-hidden="true"></i
+            ><span id="server-live-text">Connecting…</span></span
+          >
+          <div
+            id="currency-switch"
+            class="switch currency-switch"
+            role="group"
+            aria-label="Display currency"
+          >
+            <button
+              type="button"
+              class="switch-btn"
+              data-currency="base"
+              aria-pressed="true"
+            >
+              USD
+            </button>
+            <button
+              type="button"
+              class="switch-btn"
+              data-currency="XCD"
+              aria-pressed="false"
+            >
+              XCD
+            </button>
           </div>
-          <button type="button" id="month-next" class="ghost" aria-label="Next month">Next</button>
+          <button
+            type="button"
+            class="eye-btn"
+            data-eye-page="overview"
+          ></button>
         </div>
+        <section
+          id="metrics"
+          class="metrics"
+          aria-label="Account totals"
+        ></section>
+        <div
+          id="session-date"
+          class="session-date"
+        ></div>
+        <section
+          class="session-panel"
+          aria-label="Forex trading sessions"
+        >
+          <div class="session-head">
+            <div>
+              <h2>Market Sessions</h2>
+              <p class="sub">Live session hours · aligned to your local time</p>
+            </div>
+            <span
+              id="session-market-status"
+              class="session-market-status"
+            ></span>
+          </div>
+          <div
+            id="session-clocks"
+            class="session-clocks"
+          ></div>
+        </section>
+
+        <section
+          class="dashboard"
+          aria-label="Dashboard"
+        >
+          <div class="dash-head">
+            <div>
+              <h2>Dashboard</h2>
+              <p class="sub">
+                Closed profit by day. Click a day to see its trades.
+              </p>
+            </div>
+            <div class="month-nav">
+              <button
+                type="button"
+                id="month-prev"
+                class="ghost"
+                aria-label="Previous month"
+              >
+                Prev
+              </button>
+              <div class="month-title">
+                <h3 id="month-label"></h3>
+                <p
+                  id="month-net"
+                  class="month-net"
+                ></p>
+              </div>
+              <button
+                type="button"
+                id="month-next"
+                class="ghost"
+                aria-label="Next month"
+              >
+                Next
+              </button>
+            </div>
+          </div>
+          <div class="dash-grid">
+            <div class="dash-left">
+              <div id="calendar"></div>
+              <article class="dash-card cumulative-card">
+                <div class="chart-heading">
+                  <h3>Cumulative</h3>
+                  <label class="chart-mode-label"
+                    >Display
+                    <select
+                      id="cumulative-mode"
+                      aria-label="Cumulative chart display"
+                    >
+                      <option value="profit">Raw profit</option>
+                      <option value="percent">Percentage</option>
+                    </select>
+                  </label>
+                </div>
+                <div class="chart-wrap">
+                  <div id="curve"></div>
+                  <div
+                    id="curve-tip"
+                    class="chart-tip"
+                    hidden
+                  ></div>
+                </div>
+              </article>
+            </div>
+            <div class="dash-charts">
+              <article class="dash-card">
+                <h3>Day by day</h3>
+                <div id="daily-bars"></div>
+              </article>
+              <article class="dash-card">
+                <h3>By symbol</h3>
+                <div id="symbol-bars"></div>
+              </article>
+            </div>
+          </div>
+        </section>
+
+        <section
+          class="review"
+          aria-label="Review"
+        >
+          <div class="review-head">
+            <div>
+              <h2>Review</h2>
+              <p
+                id="review-note"
+                class="sub"
+              >
+                Stats follow the account selected at the top.
+              </p>
+            </div>
+            <div class="review-controls">
+              <div
+                id="review-period"
+                class="switch"
+                role="group"
+                aria-label="Review period"
+              >
+                <button
+                  type="button"
+                  class="switch-btn"
+                  data-period="day"
+                >
+                  Day
+                </button>
+                <button
+                  type="button"
+                  class="switch-btn"
+                  data-period="week"
+                >
+                  Last week
+                </button>
+                <button
+                  type="button"
+                  class="switch-btn on"
+                  data-period="month"
+                >
+                  Last month
+                </button>
+                <button
+                  type="button"
+                  class="switch-btn"
+                  data-period="d90"
+                >
+                  90 days
+                </button>
+                <button
+                  type="button"
+                  class="switch-btn"
+                  data-period="year"
+                >
+                  Past year
+                </button>
+                <button
+                  type="button"
+                  class="switch-btn"
+                  data-period="custom"
+                >
+                  Custom
+                </button>
+              </div>
+              <div
+                id="custom-period"
+                class="custom-period"
+                hidden
+              >
+                <label
+                  >From
+                  <input
+                    type="date"
+                    id="review-from"
+                /></label>
+                <label
+                  >To
+                  <input
+                    type="date"
+                    id="review-to"
+                /></label>
+              </div>
+            </div>
+          </div>
+          <article class="dash-card review-chart-card">
+            <h3>Growth and drawdown</h3>
+            <div class="chart-wrap">
+              <div id="growth-chart"></div>
+              <div
+                id="chart-tip"
+                class="chart-tip"
+                hidden
+              ></div>
+            </div>
+            <p class="legend">
+              <i class="swatch growth"></i> Growth
+              <i class="swatch drawdown"></i> Drawdown from peak
+            </p>
+          </article>
+          <div
+            id="review-stats"
+            class="fx-stats"
+          ></div>
+          <div class="split">
+            <div>
+              <h3>By symbol</h3>
+              <div id="by-symbol"></div>
+            </div>
+            <div>
+              <h3>By magic number</h3>
+              <div id="by-magic"></div>
+            </div>
+          </div>
+        </section>
       </div>
-      <div class="dash-grid">
-        <div class="dash-left">
-          <div id="calendar"></div>
-          <article class="dash-card cumulative-card">
-            <div class="chart-heading">
-              <h3>Cumulative</h3>
-              <label class="chart-mode-label">Display
-                <select id="cumulative-mode" aria-label="Cumulative chart display">
-                  <option value="profit">Raw profit</option>
-                  <option value="percent">Percentage</option>
+
+      <div
+        id="page-log"
+        hidden
+      >
+        <div class="page-bar">
+          <button
+            type="button"
+            class="eye-btn"
+            data-eye-page="log"
+          ></button>
+        </div>
+        <div class="layout">
+          <section class="book">
+            <div class="toolbar">
+              <label
+                >Range
+                <select id="range">
+                  <option value="7">7 days</option>
+                  <option
+                    value="30"
+                    selected
+                  >
+                    30 days
+                  </option>
+                  <option value="90">90 days</option>
+                  <option value="365">1 year</option>
+                  <option value="all">All time</option>
                 </select>
               </label>
+              <label
+                >Status
+                <select id="status-filter">
+                  <option value="all">All</option>
+                  <option value="open">Open</option>
+                  <option value="closed">Closed</option>
+                </select>
+              </label>
+              <label class="grow"
+                >Search
+                <input
+                  id="search"
+                  type="search"
+                  placeholder="Symbol, note, tag, magic"
+                />
+              </label>
+              <p
+                id="count"
+                class="count"
+              ></p>
+              <button
+                type="button"
+                id="clear-day"
+                class="ghost"
+                hidden
+              >
+                Clear day
+              </button>
             </div>
-            <div class="chart-wrap"><div id="curve"></div><div id="curve-tip" class="chart-tip" hidden></div></div>
-          </article>
-        </div>
-        <div class="dash-charts">
-          <article class="dash-card"><h3>Day by day</h3><div id="daily-bars"></div></article>
-          <article class="dash-card"><h3>By symbol</h3><div id="symbol-bars"></div></article>
+            <div
+              id="table-scroll"
+              class="table-scroll"
+            ></div>
+          </section>
+          <aside
+            id="editor"
+            class="editor"
+          >
+            <div
+              id="editor-empty"
+              class="empty"
+            >
+              Select a trade to write it up.
+            </div>
+            <form
+              id="editor-form"
+              hidden
+            >
+              <p
+                id="ed-kicker"
+                class="eyebrow"
+              ></p>
+              <h2 id="ed-title"></h2>
+              <p
+                id="ed-sub"
+                class="sub"
+              ></p>
+              <dl
+                id="ed-facts"
+                class="facts"
+              ></dl>
+              <div
+                class="stars"
+                id="stars"
+                role="group"
+                aria-label="Rating"
+              ></div>
+              <label
+                >Tags
+                <input
+                  id="tags"
+                  type="text"
+                  placeholder="breakout, news, late"
+                />
+              </label>
+              <label
+                >Note
+                <textarea
+                  id="note"
+                  rows="8"
+                  placeholder="What you saw, what you did, what you would repeat."
+                ></textarea>
+              </label>
+              <div class="editor-actions">
+                <button type="submit">Save note</button>
+                <span
+                  id="save-state"
+                  class="save-state"
+                ></span>
+              </div>
+            </form>
+          </aside>
         </div>
       </div>
-    </section>
 
-    <section class="review" aria-label="Review">
-      <div class="review-head">
-        <div>
-          <h2>Review</h2>
-          <p id="review-note" class="sub">Stats follow the account selected at the top.</p>
+      <div
+        id="page-insights"
+        hidden
+      >
+        <div class="page-bar">
+          <button
+            type="button"
+            class="eye-btn"
+            data-eye-page="insights"
+          ></button>
         </div>
-        <div class="review-controls">
-          <div id="review-period" class="switch" role="group" aria-label="Review period">
-            <button type="button" class="switch-btn" data-period="day">Day</button>
-            <button type="button" class="switch-btn" data-period="week">Last week</button>
-            <button type="button" class="switch-btn on" data-period="month">Last month</button>
-            <button type="button" class="switch-btn" data-period="d90">90 days</button>
-            <button type="button" class="switch-btn" data-period="year">Past year</button>
-            <button type="button" class="switch-btn" data-period="custom">Custom</button>
+        <section class="insights-page">
+          <div class="insights-heading">
+            <div>
+              <h2>Trading Insights</h2>
+              <p class="sub">
+                Closed-trade P/L for the selected account, in your local time.
+              </p>
+            </div>
+            <span
+              id="insights-count"
+              class="sub"
+            ></span>
           </div>
-          <div id="custom-period" class="custom-period" hidden>
-            <label>From <input type="date" id="review-from"></label>
-            <label>To <input type="date" id="review-to"></label>
+          <div class="insights-grid">
+            <article class="insight-card">
+              <h3>Profit / Loss by Day of Week</h3>
+              <div id="weekday-insight"></div>
+            </article>
+            <article class="insight-card">
+              <h3>Profit / Loss by Trading Session</h3>
+              <div id="session-insight"></div>
+            </article>
+            <article class="insight-card insight-wide">
+              <h3>Profit / Loss by Time of Day</h3>
+              <p class="sub">By entry time.</p>
+              <div id="time-insight"></div>
+            </article>
+            <article class="insight-card">
+              <h3>Long vs Short</h3>
+              <div id="side-insight"></div>
+            </article>
+            <article class="insight-card">
+              <h3>Hold Time</h3>
+              <div id="hold-insight"></div>
+            </article>
+            <article class="insight-card">
+              <h3>Streaks</h3>
+              <div id="streak-insight"></div>
+            </article>
+            <article class="insight-card">
+              <h3>Lot Size</h3>
+              <div id="lot-insight"></div>
+            </article>
+            <article class="insight-card insight-wide">
+              <h3>Edge by Symbol</h3>
+              <div id="edge-insight"></div>
+            </article>
+            <article class="insight-card">
+              <h3>Trades per Day</h3>
+              <div id="pace-insight"></div>
+            </article>
+            <article class="insight-card">
+              <h3>Costs</h3>
+              <div id="cost-insight"></div>
+            </article>
+            <article class="insight-card insight-wide">
+              <h3>Best and Worst Trades</h3>
+              <div id="extreme-insight"></div>
+            </article>
           </div>
-        </div>
-      </div>
-      <article class="dash-card review-chart-card">
-        <h3>Growth and drawdown</h3>
-        <div class="chart-wrap">
-          <div id="growth-chart"></div>
-          <div id="chart-tip" class="chart-tip" hidden></div>
-        </div>
-        <p class="legend"><i class="swatch growth"></i> Growth <i class="swatch drawdown"></i> Drawdown from peak</p>
-      </article>
-      <div id="review-stats" class="fx-stats"></div>
-      <div class="split">
-        <div>
-          <h3>By symbol</h3>
-          <div id="by-symbol"></div>
-        </div>
-        <div>
-          <h3>By magic number</h3>
-          <div id="by-magic"></div>
-        </div>
-      </div>
-    </section>
-    </div>
-
-    <div id="page-log" hidden>
-      <div class="page-bar"><button type="button" class="eye-btn" data-eye-page="log"></button></div>
-      <div class="layout">
-        <section class="book">
-          <div class="toolbar">
-            <label>Range
-              <select id="range">
-                <option value="7">7 days</option>
-                <option value="30" selected>30 days</option>
-                <option value="90">90 days</option>
-                <option value="365">1 year</option>
-                <option value="all">All time</option>
-              </select>
-            </label>
-            <label>Status
-              <select id="status-filter">
-                <option value="all">All</option>
-                <option value="open">Open</option>
-                <option value="closed">Closed</option>
-              </select>
-            </label>
-            <label class="grow">Search
-              <input id="search" type="search" placeholder="Symbol, note, tag, magic" />
-            </label>
-            <p id="count" class="count"></p>
-            <button type="button" id="clear-day" class="ghost" hidden>Clear day</button>
-          </div>
-          <div id="table-scroll" class="table-scroll"></div>
         </section>
-        <aside id="editor" class="editor">
-          <div id="editor-empty" class="empty">Select a trade to write it up.</div>
-          <form id="editor-form" hidden>
-            <p id="ed-kicker" class="eyebrow"></p>
-            <h2 id="ed-title"></h2>
-            <p id="ed-sub" class="sub"></p>
-            <dl id="ed-facts" class="facts"></dl>
-            <div class="stars" id="stars" role="group" aria-label="Rating"></div>
-            <label>Tags
-              <input id="tags" type="text" placeholder="breakout, news, late" />
-            </label>
-            <label>Note
-              <textarea id="note" rows="8" placeholder="What you saw, what you did, what you would repeat."></textarea>
-            </label>
-            <div class="editor-actions">
-              <button type="submit">Save note</button>
-              <span id="save-state" class="save-state"></span>
+      </div>
+
+      <div
+        id="page-watchlist"
+        hidden
+      >
+        <div class="page-bar watch-bar">
+          <span
+            id="watch-live"
+            class="watch-live"
+            data-state="wait"
+            role="status"
+            ><i aria-hidden="true"></i><span>Connecting…</span></span
+          >
+          <button
+            type="button"
+            class="eye-btn"
+            data-eye-page="watchlist"
+          ></button>
+        </div>
+        <section
+          class="watch-panel"
+          aria-label="Watchlist"
+        >
+          <div class="watch-head">
+            <div>
+              <h2>Watchlist</h2>
+              <p class="sub">Live prices. Tap a symbol to see its trades.</p>
+            </div>
+            <div class="watch-tools">
+              <label class="chart-mode-label"
+                >Sort
+                <select id="watch-sort">
+                  <option value="default">Default order</option>
+                  <option value="symbol">Symbol A–Z</option>
+                  <option value="move">Biggest move</option>
+                  <option value="pl">Open profit</option>
+                </select>
+              </label>
+              <button
+                type="button"
+                id="watch-edit"
+                class="switch-btn watch-edit"
+                aria-pressed="false"
+              >
+                Edit
+              </button>
+            </div>
+          </div>
+          <form
+            id="watch-add"
+            class="watch-add"
+            autocomplete="off"
+          >
+            <input
+              id="watch-symbol"
+              type="text"
+              list="watch-symbols"
+              placeholder="Add a symbol, e.g. XAUUSD"
+              maxlength="32"
+              autocapitalize="characters"
+              autocorrect="off"
+              spellcheck="false"
+              aria-label="Symbol to add"
+            />
+            <datalist id="watch-symbols"></datalist>
+            <button type="submit">Add</button>
+            <span
+              id="watch-add-note"
+              class="watch-note"
+              role="status"
+            ></span>
+          </form>
+          <div
+            class="watch-cols"
+            aria-hidden="true"
+          >
+            <span>Symbol</span><span>24h</span><span>Bid</span><span>Ask</span
+            ><span>Spread</span><span>Day change</span><span>Day range</span
+            ><span>Open P/L</span><span></span>
+          </div>
+          <div
+            id="watch-list"
+            class="watch-list"
+            role="list"
+          ></div>
+          <p
+            id="watch-empty"
+            class="sub watch-empty"
+            hidden
+          >
+            No symbols yet. Add one above or place a trade.
+          </p>
+          <div
+            id="watch-hidden"
+            class="watch-hidden"
+            hidden
+          ></div>
+        </section>
+      </div>
+
+      <div
+        id="page-portfolio"
+        hidden
+      >
+        <div class="page-bar port-bar">
+          <button
+            type="button"
+            id="port-open"
+            class="port-open"
+            aria-expanded="false"
+            aria-controls="port-form"
+            disabled
+          >
+            + Add transaction
+          </button>
+          <div class="port-tools">
+            <span
+              id="port-live"
+              class="watch-live port-live"
+              data-state="wait"
+              role="status"
+              ><i aria-hidden="true"></i
+              ><span id="port-live-text">Prices</span></span
+            >
+            <button
+              type="button"
+              id="port-refresh"
+              class="ghost port-refresh"
+              disabled
+            >
+              Refresh prices
+            </button>
+          </div>
+          <div
+            class="switch currency-switch port-xcd"
+            data-currency-switch
+            role="group"
+            aria-label="Display currency"
+          >
+            <button
+              type="button"
+              class="switch-btn"
+              data-currency="base"
+              aria-pressed="true"
+            >
+              USD
+            </button>
+            <button
+              type="button"
+              class="switch-btn"
+              data-currency="XCD"
+              aria-pressed="false"
+            >
+              XCD
+            </button>
+          </div>
+          <button
+            type="button"
+            class="eye-btn"
+            data-eye-page="portfolio"
+          ></button>
+        </div>
+        <section
+          class="port-panel"
+          aria-label="Portfolio"
+        >
+          <div class="port-head">
+            <div>
+              <h2>Portfolio</h2>
+              <p class="sub">
+                Your investments and MetaTrader balances in one place.
+              </p>
+            </div>
+            <div
+              id="port-currencies"
+              class="switch currency-switch port-currencies"
+              role="group"
+              aria-label="Portfolio currency"
+              hidden
+            ></div>
+          </div>
+          <p
+            id="port-note"
+            class="watch-note port-note"
+            role="status"
+          ></p>
+          <p
+            id="port-problem"
+            class="port-problem"
+            role="status"
+            hidden
+          ></p>
+
+          <form
+            id="port-form"
+            class="port-form"
+            autocomplete="off"
+            novalidate
+            hidden
+          >
+            <div class="port-form-head">
+              <h3 id="port-form-title">Add transaction</h3>
+              <div
+                id="port-side"
+                class="switch port-side"
+                role="group"
+                aria-label="Buy or sell"
+              >
+                <button
+                  type="button"
+                  class="switch-btn on"
+                  data-side="buy"
+                  aria-pressed="true"
+                >
+                  Buy
+                </button>
+                <button
+                  type="button"
+                  class="switch-btn"
+                  data-side="sell"
+                  aria-pressed="false"
+                >
+                  Sell
+                </button>
+              </div>
+            </div>
+            <div class="port-fields">
+              <label class="pf-symbol"
+                >Symbol
+                <input
+                  id="port-symbol"
+                  type="text"
+                  list="port-symbols"
+                  maxlength="24"
+                  autocapitalize="characters"
+                  autocorrect="off"
+                  spellcheck="false"
+                  placeholder="e.g. ANTHROPIC, AAPL, BTC"
+                />
+              </label>
+              <datalist id="port-symbols"></datalist>
+              <label class="pf-name"
+                ><span class="lbl">Name <span class="opt">optional</span></span>
+                <input
+                  id="port-name"
+                  type="text"
+                  maxlength="80"
+                  placeholder="e.g. Anthropic"
+                />
+              </label>
+              <label class="pf-kind"
+                >Type
+                <select id="port-kind">
+                  <option value="stock">Stock</option>
+                  <option value="etf">ETF</option>
+                  <option value="fund">Fund</option>
+                  <option value="crypto">Crypto</option>
+                  <option value="other">Other</option>
+                </select>
+              </label>
+              <label class="pf-platform"
+                ><span class="lbl"
+                  >Platform <span class="opt">optional</span></span
+                >
+                <input
+                  id="port-platform"
+                  type="text"
+                  list="port-platforms"
+                  maxlength="40"
+                  placeholder="e.g. Binance"
+                />
+              </label>
+              <datalist id="port-platforms"></datalist>
+              <label class="pf-time"
+                >Date and time
+                <input
+                  id="port-time"
+                  type="datetime-local"
+                />
+              </label>
+              <label class="pf-qty"
+                >Quantity
+                <input
+                  id="port-qty"
+                  type="number"
+                  inputmode="decimal"
+                  step="any"
+                  min="0"
+                  placeholder="e.g. 6.477435897"
+                />
+              </label>
+              <label class="pf-price"
+                >Price per unit
+                <input
+                  id="port-price"
+                  type="number"
+                  inputmode="decimal"
+                  step="any"
+                  min="0"
+                  placeholder="e.g. 78.04"
+                />
+              </label>
+              <label class="pf-fee"
+                ><span class="lbl">Fee <span class="opt">optional</span></span>
+                <input
+                  id="port-fee"
+                  type="number"
+                  inputmode="decimal"
+                  step="any"
+                  min="0"
+                  placeholder="0"
+                />
+              </label>
+              <label class="pf-cur"
+                >Currency
+                <input
+                  id="port-cur-in"
+                  type="text"
+                  list="port-cur-list"
+                  maxlength="10"
+                  autocapitalize="characters"
+                  spellcheck="false"
+                  value="USD"
+                />
+              </label>
+              <datalist id="port-cur-list">
+                <option value="USD"></option>
+                <option value="USDT"></option>
+                <option value="EUR"></option>
+                <option value="GBP"></option>
+                <option value="XCD"></option>
+                <option value="BTC"></option>
+              </datalist>
+              <label class="pf-note"
+                ><span class="lbl">Note <span class="opt">optional</span></span>
+                <input
+                  id="port-note-in"
+                  type="text"
+                  maxlength="500"
+                  placeholder="e.g. Order #, reason, anything you want to remember"
+                />
+              </label>
+            </div>
+            <div class="port-form-foot">
+              <div class="port-form-info">
+                <span
+                  id="port-total"
+                  class="port-total"
+                ></span>
+                <span
+                  id="port-hold"
+                  class="port-hold"
+                ></span>
+                <span
+                  id="port-error"
+                  class="port-error"
+                  role="alert"
+                ></span>
+              </div>
+              <div class="port-form-actions">
+                <button
+                  type="button"
+                  id="port-cancel"
+                  class="ghost"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  id="port-save"
+                >
+                  Save
+                </button>
+              </div>
             </div>
           </form>
-        </aside>
-      </div>
-    </div>
 
-    <div id="page-insights" hidden>
-      <div class="page-bar"><button type="button" class="eye-btn" data-eye-page="insights"></button></div>
-      <section class="insights-page">
-        <div class="insights-heading"><div><h2>Trading Insights</h2><p class="sub">Uses closed-trade net P/L for the selected account. Weekday uses close time; session and time-of-day use entry time, in your local timezone.</p></div><span id="insights-count" class="sub"></span></div>
-        <div class="insights-grid">
-          <article class="insight-card"><h3>Profit / Loss by Day of Week</h3><div id="weekday-insight"></div></article>
-          <article class="insight-card"><h3>Profit / Loss by Trading Session</h3><div id="session-insight"></div></article>
-          <article class="insight-card insight-wide"><h3>Profit / Loss by Time of Day</h3><p class="sub">Based on trade entry time, in your local timezone.</p><div id="time-insight"></div></article>
+          <div
+            id="port-empty"
+            class="port-empty"
+            hidden
+          >
+            <h3>Nothing here yet</h3>
+            <p class="sub">
+              Press <b>Add transaction</b> to record your first buy.
+            </p>
+          </div>
+
+          <div
+            id="port-body"
+            hidden
+          >
+            <div
+              id="port-summary"
+              class="port-summary"
+            ></div>
+            <p
+              id="port-price-note"
+              class="sub port-price-note"
+            ></p>
+
+            <article class="port-card">
+              <div class="port-card-head">
+                <h3>Value over time</h3>
+                <span class="port-legend"
+                  ><span><i class="lg-value"></i>Value</span
+                  ><span><i class="lg-cost"></i>Cost</span></span
+                >
+              </div>
+              <div class="chart-wrap">
+                <div
+                  id="port-chart"
+                  class="port-chart"
+                ></div>
+                <div
+                  id="port-tip"
+                  class="chart-tip"
+                  hidden
+                ></div>
+              </div>
+            </article>
+
+            <h3 class="port-title">Positions</h3>
+            <div
+              class="port-cols"
+              aria-hidden="true"
+            >
+              <span>Holding</span><span>Quantity</span><span>Avg cost</span
+              ><span>Price</span><span>Value</span><span>Profit / loss</span
+              ><span>Share</span><span></span>
+            </div>
+            <div
+              id="port-positions"
+              class="port-list"
+              role="list"
+            ></div>
+            <div
+              id="port-trading-box"
+              class="port-trading"
+              hidden
+            >
+              <h3 class="port-title">Trading accounts</h3>
+              <div
+                class="port-acct-cols"
+                aria-hidden="true"
+              >
+                <span>Account</span><span>Balance</span><span>Equity</span
+                ><span>Floating</span>
+              </div>
+              <div
+                id="port-trading"
+                class="port-list"
+                role="list"
+              ></div>
+              <p class="sub port-trading-note">
+                Live from MetaTrader. Not included in the chart.
+              </p>
+            </div>
+            <details
+              id="port-closed-box"
+              class="port-closed"
+              hidden
+            >
+              <summary id="port-closed-title"></summary>
+              <div
+                id="port-closed"
+                class="port-closed-list"
+              ></div>
+            </details>
+
+            <div class="port-title-row">
+              <h3 class="port-title">Transactions</h3>
+              <label class="chart-mode-label port-filter"
+                >Show
+                <select id="port-filter"></select>
+              </label>
+            </div>
+            <div
+              class="port-tx-cols"
+              aria-hidden="true"
+            >
+              <span>Date</span><span>Type</span><span>Holding</span
+              ><span>Quantity</span><span>Price</span><span>Fee</span
+              ><span>Total</span><span>Platform</span><span></span>
+            </div>
+            <div
+              id="port-tx"
+              class="port-list"
+              role="list"
+            ></div>
+          </div>
+        </section>
+      </div>
+
+      <div
+        id="page-settings"
+        hidden
+      >
+        <div class="page-bar">
+          <button
+            type="button"
+            class="eye-btn"
+            data-eye-page="settings"
+          ></button>
         </div>
-      </section>
-    </div>
-
-    <div id="page-watchlist" hidden>
-      <div class="page-bar watch-bar">
-        <span id="watch-live" class="watch-live" data-state="wait" role="status"><i aria-hidden="true"></i><span>Connecting…</span></span>
-        <button type="button" class="eye-btn" data-eye-page="watchlist"></button>
-      </div>
-      <section class="watch-panel" aria-label="Watchlist">
-        <div class="watch-head">
+        <section class="settings-page">
           <div>
-            <h2>Watchlist</h2>
-            <p class="sub">Live prices for the symbols you trade. Tap a symbol to see its trades.</p>
+            <h2>Trading Accounts & Terminals</h2>
+            <p class="sub">Detected MetaTrader 5 terminals.</p>
           </div>
-          <div class="watch-tools">
-            <label class="chart-mode-label">Sort
-              <select id="watch-sort">
-                <option value="default">Default order</option>
-                <option value="symbol">Symbol A–Z</option>
-                <option value="move">Biggest move</option>
-                <option value="pl">Open profit</option>
-              </select>
-            </label>
-            <button type="button" id="watch-edit" class="switch-btn watch-edit" aria-pressed="false">Edit</button>
+          <section
+            id="settings-terminals"
+            class="terminals"
+            aria-label="Trading accounts and terminals"
+          ></section>
+          <div class="settings-divider"></div>
+          <div>
+            <h2>Appearance</h2>
+            <p class="sub">Theme, display mode and font.</p>
           </div>
-        </div>
-        <form id="watch-add" class="watch-add" autocomplete="off">
-          <input id="watch-symbol" type="text" list="watch-symbols" placeholder="Add a symbol, e.g. XAUUSD" maxlength="32" autocapitalize="characters" autocorrect="off" spellcheck="false" aria-label="Symbol to add" />
-          <datalist id="watch-symbols"></datalist>
-          <button type="submit">Add</button>
-          <span id="watch-add-note" class="watch-note" role="status"></span>
-        </form>
-        <div class="watch-cols" aria-hidden="true"><span>Symbol</span><span>24h</span><span>Bid</span><span>Ask</span><span>Spread</span><span>Day change</span><span>Day range</span><span>Open P/L</span><span></span></div>
-        <div id="watch-list" class="watch-list" role="list"></div>
-        <p id="watch-empty" class="sub watch-empty" hidden>No symbols yet. Add one above, or place a trade and it will appear here.</p>
-        <div id="watch-hidden" class="watch-hidden" hidden></div>
-      </section>
+          <div class="settings-row">
+            <label for="theme-select">Theme</label>
+            <select id="theme-select">
+              <option value="dracula">Dracula</option>
+              <option value="desk">Desk</option>
+              <option value="nord">Nord</option>
+              <option value="aurora">Aurora</option>
+              <option value="amoled">AMOLED Black</option>
+            </select>
+          </div>
+          <div class="settings-row">
+            <label for="font-select">Font</label>
+            <select id="font-select">
+              <option value="manrope">Manrope</option>
+              <option value="jakarta">Plus Jakarta Sans</option>
+              <option value="plex">IBM Plex Sans</option>
+              <option value="grotesk">Space Grotesk</option>
+              <option value="sora">Sora</option>
+              <option value="inter">Inter</option>
+              <option value="system">System default</option>
+            </select>
+          </div>
+          <div class="settings-row">
+            <label for="watch-rate"
+              >Watchlist updates<small
+                >How often live prices refresh while the Watchlist is
+                open</small
+              ></label
+            >
+            <select id="watch-rate">
+              <option value="fast">Fast · every second</option>
+              <option value="normal">Normal · every 2 seconds</option>
+              <option value="relaxed">Relaxed · every 5 seconds</option>
+            </select>
+          </div>
+          <div class="settings-row">
+            <span>Display mode</span>
+            <div
+              id="mode-switch"
+              class="switch"
+              role="group"
+              aria-label="Mode"
+            >
+              <button
+                type="button"
+                class="switch-btn on"
+                data-mode="dark"
+                aria-pressed="true"
+              >
+                Dark
+              </button>
+              <button
+                type="button"
+                class="switch-btn"
+                data-mode="light"
+                aria-pressed="false"
+              >
+                Light
+              </button>
+            </div>
+          </div>
+          <div class="settings-divider"></div>
+          <div>
+            <h2>Visibility</h2>
+            <p class="sub">
+              The eye button on each page hides its amounts. Choose exactly what
+              to hide here.
+            </p>
+          </div>
+          <div class="settings-row">
+            <span
+              >All amounts<small
+                >Hide or show every amount in the journal</small
+              ></span
+            >
+            <button
+              type="button"
+              class="eye-toggle"
+              data-hide-key="all"
+              aria-pressed="false"
+            ></button>
+          </div>
+          <div class="settings-row">
+            <span
+              >Account balances<small
+                >Balance, equity, floating, deposits and withdrawals</small
+              ></span
+            >
+            <button
+              type="button"
+              class="eye-toggle"
+              data-hide-key="balance"
+              aria-pressed="false"
+            ></button>
+          </div>
+          <div class="settings-row">
+            <span
+              >Closed profit totals<small
+                >Closed today and the month total</small
+              ></span
+            >
+            <button
+              type="button"
+              class="eye-toggle"
+              data-hide-key="pnl"
+              aria-pressed="false"
+            ></button>
+          </div>
+          <div class="settings-row">
+            <span
+              >Calendar amounts<small
+                >Daily profit and loss on the calendar</small
+              ></span
+            >
+            <button
+              type="button"
+              class="eye-toggle"
+              data-hide-key="calendar"
+              aria-pressed="false"
+            ></button>
+          </div>
+          <div class="settings-row">
+            <span
+              >Chart values<small
+                >Axis labels, tooltips and symbol amounts on the dashboard
+                charts</small
+              ></span
+            >
+            <button
+              type="button"
+              class="eye-toggle"
+              data-hide-key="charts"
+              aria-pressed="false"
+            ></button>
+          </div>
+          <div class="settings-row">
+            <span
+              >Review statistics<small
+                >Profit, gross figures, averages, drawdown in money and the
+                symbol and magic tables</small
+              ></span
+            >
+            <button
+              type="button"
+              class="eye-toggle"
+              data-hide-key="review"
+              aria-pressed="false"
+            ></button>
+          </div>
+          <div class="settings-row">
+            <span
+              >Trades and trade details<small
+                >The Net column and the money fields of a selected trade</small
+              ></span
+            >
+            <button
+              type="button"
+              class="eye-toggle"
+              data-hide-key="trades"
+              aria-pressed="false"
+            ></button>
+          </div>
+          <div class="settings-row">
+            <span
+              >Insights<small
+                >Profit and loss by weekday, session and time of day</small
+              ></span
+            >
+            <button
+              type="button"
+              class="eye-toggle"
+              data-hide-key="insights"
+              aria-pressed="false"
+            ></button>
+          </div>
+          <div class="settings-row">
+            <span
+              >Watchlist amounts<small
+                >Open profit and loss for each symbol</small
+              ></span
+            >
+            <button
+              type="button"
+              class="eye-toggle"
+              data-hide-key="watchlist"
+              aria-pressed="false"
+            ></button>
+          </div>
+          <div class="settings-row">
+            <span
+              >Portfolio<small
+                >Quantities, costs, values and profit and loss of your manual
+                investments</small
+              ></span
+            >
+            <button
+              type="button"
+              class="eye-toggle"
+              data-hide-key="portfolio"
+              aria-pressed="false"
+            ></button>
+          </div>
+        </section>
+      </div>
     </div>
-
-    <div id="page-settings" hidden>
-      <div class="page-bar"><button type="button" class="eye-btn" data-eye-page="settings"></button></div>
-      <section class="settings-page">
-        <div>
-          <h2>Trading Accounts & Terminals</h2>
-          <p class="sub">Connection status and account details for detected MetaTrader 5 terminals.</p>
-        </div>
-        <section id="settings-terminals" class="terminals" aria-label="Trading accounts and terminals"></section>
-        <div class="settings-divider"></div>
-        <div>
-          <h2>Appearance</h2>
-          <p class="sub">Choose a theme, display mode and font for your journal.</p>
-        </div>
-        <div class="settings-row">
-          <label for="theme-select">Theme</label>
-          <select id="theme-select">
-            <option value="dracula">Dracula</option>
-            <option value="desk">Desk</option>
-            <option value="nord">Nord</option>
-            <option value="aurora">Aurora</option>
-            <option value="amoled">AMOLED Black</option>
-          </select>
-        </div>
-        <div class="settings-row">
-          <label for="font-select">Font</label>
-          <select id="font-select">
-            <option value="manrope">Manrope</option>
-            <option value="jakarta">Plus Jakarta Sans</option>
-            <option value="plex">IBM Plex Sans</option>
-            <option value="grotesk">Space Grotesk</option>
-            <option value="sora">Sora</option>
-            <option value="inter">Inter</option>
-            <option value="system">System default</option>
-          </select>
-        </div>
-        <div class="settings-row">
-          <label for="watch-rate">Watchlist updates<small>How often live prices refresh while the Watchlist is open</small></label>
-          <select id="watch-rate">
-            <option value="fast">Fast · every second</option>
-            <option value="normal">Normal · every 2 seconds</option>
-            <option value="relaxed">Relaxed · every 5 seconds</option>
-          </select>
-        </div>
-        <div class="settings-row">
-          <span>Display mode</span>
-          <div id="mode-switch" class="switch" role="group" aria-label="Mode">
-            <button type="button" class="switch-btn on" data-mode="dark" aria-pressed="true">Dark</button>
-            <button type="button" class="switch-btn" data-mode="light" aria-pressed="false">Light</button>
-          </div>
-        </div>
-        <div class="settings-divider"></div>
-        <div>
-          <h2>Visibility</h2>
-          <p class="sub">Use the eye button at the top of each page to hide that page&rsquo;s amounts, or choose exactly what to conceal here. Percentages stay visible.</p>
-        </div>
-        <div class="settings-row">
-          <span>All amounts<small>Hide or show every amount in the journal</small></span>
-          <button type="button" class="eye-toggle" data-hide-key="all" aria-pressed="false"></button>
-        </div>
-        <div class="settings-row">
-          <span>Account balances<small>Balance, equity, floating, deposits and withdrawals</small></span>
-          <button type="button" class="eye-toggle" data-hide-key="balance" aria-pressed="false"></button>
-        </div>
-        <div class="settings-row">
-          <span>Closed profit totals<small>Closed today and the month total</small></span>
-          <button type="button" class="eye-toggle" data-hide-key="pnl" aria-pressed="false"></button>
-        </div>
-        <div class="settings-row">
-          <span>Calendar amounts<small>Daily profit and loss on the calendar</small></span>
-          <button type="button" class="eye-toggle" data-hide-key="calendar" aria-pressed="false"></button>
-        </div>
-        <div class="settings-row">
-          <span>Chart values<small>Axis labels, tooltips and symbol amounts on the dashboard charts</small></span>
-          <button type="button" class="eye-toggle" data-hide-key="charts" aria-pressed="false"></button>
-        </div>
-        <div class="settings-row">
-          <span>Review statistics<small>Profit, gross figures, averages, drawdown in money and the symbol and magic tables</small></span>
-          <button type="button" class="eye-toggle" data-hide-key="review" aria-pressed="false"></button>
-        </div>
-        <div class="settings-row">
-          <span>Trades and trade details<small>The Net column and the money fields of a selected trade</small></span>
-          <button type="button" class="eye-toggle" data-hide-key="trades" aria-pressed="false"></button>
-        </div>
-        <div class="settings-row">
-          <span>Insights<small>Profit and loss by weekday, session and time of day</small></span>
-          <button type="button" class="eye-toggle" data-hide-key="insights" aria-pressed="false"></button>
-        </div>
-        <div class="settings-row">
-          <span>Watchlist amounts<small>Open profit and loss for each symbol</small></span>
-          <button type="button" class="eye-toggle" data-hide-key="watchlist" aria-pressed="false"></button>
-        </div>
-      </section>
-    </div>
-  </div>
-  <script src="/app.js?v=29"></script>
-</body>
+    <script src="/app.js?v=41"></script>
+  </body>
 </html>

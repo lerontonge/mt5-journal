@@ -1,0 +1,60 @@
+# Closes the MetaTrader terminals for the weekend and opens the same ones again when the market reopens.
+# Run every 10 minutes by the "MT5 weekend pause" scheduled task (see install-weekend-schedule.bat).
+#
+# Times follow New York, so US daylight saving is handled by Windows:
+#   closes Friday 4:50 PM New York (gold stops at 5:00 PM)
+#   opens  Sunday 6:05 PM New York (gold starts at 6:00 PM)
+# Only terminals this script closed are reopened. A terminal you open yourself on a weekend is closed
+# once at most, and a terminal you close yourself during the week is left alone.
+
+$ErrorActionPreference = 'Stop'
+$root   = Split-Path -Parent $MyInvocation.MyCommand.Path
+$data   = Join-Path $root 'data'
+$marker = Join-Path $data 'mt5-weekend-closed.txt'
+$log    = Join-Path $data 'logs\mt5-weekend.log'
+
+function Write-Log([string]$text) {
+    New-Item -ItemType Directory -Force -Path (Split-Path $log) | Out-Null
+    Add-Content -Path $log -Value ('{0:yyyy-MM-dd HH:mm}  {1}' -f (Get-Date), $text)
+}
+
+try {
+    $ny   = [TimeZoneInfo]::ConvertTimeBySystemTimeZoneId([DateTime]::UtcNow, 'Eastern Standard Time')
+    $mins = $ny.Hour * 60 + $ny.Minute
+    $day  = $ny.DayOfWeek
+    $weekend = ($day -eq [DayOfWeek]::Saturday) -or
+               ($day -eq [DayOfWeek]::Friday -and $mins -ge (16 * 60 + 50)) -or
+               ($day -eq [DayOfWeek]::Sunday -and $mins -lt (18 * 60 + 5))
+
+    $running = @(Get-CimInstance Win32_Process -Filter "name = 'terminal64.exe'" | Where-Object { $_.ExecutablePath })
+
+    if ($weekend) {
+        if ($running.Count -eq 0) { return }
+        # Keep trying for the first hour of the weekend in case a terminal was slow to close; after that a
+        # terminal that is open was opened by you on purpose, so it is left alone.
+        if ((Test-Path $marker) -and ((Get-Date) - (Get-Item $marker).CreationTime).TotalMinutes -gt 60) { return }
+        $paths = @($running | ForEach-Object { $_.ExecutablePath })
+        if (Test-Path $marker) { $paths += @(Get-Content $marker) }
+        New-Item -ItemType Directory -Force -Path $data | Out-Null
+        $paths | Where-Object { $_ } | Sort-Object -Unique | Set-Content -Path $marker
+        foreach ($item in $running) {
+            $process = Get-Process -Id $item.ProcessId -ErrorAction SilentlyContinue
+            if ($process) { [void]$process.CloseMainWindow() }   # a normal close, like clicking X
+        }
+        Write-Log ("Weekend (New York {0:ddd HH:mm}): closed {1}" -f $ny, (($running | ForEach-Object { $_.ExecutablePath }) -join ', '))
+    }
+    elseif (Test-Path $marker) {
+        $open = @($running | ForEach-Object { $_.ExecutablePath.ToLower() })
+        foreach ($path in @(Get-Content $marker | Where-Object { $_ })) {
+            if (-not (Test-Path $path)) { Write-Log "Market open: $path no longer exists"; continue }
+            if ($open -contains $path.ToLower()) { continue }
+            Start-Process -FilePath $path -WorkingDirectory (Split-Path $path)
+            Write-Log ("Market open (New York {0:ddd HH:mm}): started {1}" -f $ny, $path)
+            Start-Sleep -Seconds 5
+        }
+        Remove-Item -Path $marker -Force
+    }
+}
+catch {
+    Write-Log ("Error: " + $_.Exception.Message)
+}

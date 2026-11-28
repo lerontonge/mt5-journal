@@ -14,6 +14,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from app.quotes import QuoteBoard, watch_symbols
+from app.procs import terminal_running
 from app.watchlist import load as load_watchlist
 
 LOOKBACK_DAYS = 365 * 5
@@ -80,6 +81,10 @@ def main() -> None:
     run(sys.argv[1], Path(sys.argv[2]), sys.argv[3], quotes_path, watchlist_path)
 
 
+CLOSED = "Terminal is closed"
+CLOSED_SECONDS = 10
+
+
 def run(terminal_path: str, snap_path: Path, label: str, quotes_path: Path | None = None, watchlist_path: Path | None = None) -> None:
     import MetaTrader5 as mt5
 
@@ -96,6 +101,13 @@ def run(terminal_path: str, snap_path: Path, label: str, quotes_path: Path | Non
         error = None
         try:
             if not connected:
+                # Connecting starts a closed terminal, so only connect to one that is already open:
+                # a terminal you closed (or the weekend schedule closed) stays closed.
+                if terminal_running(terminal_path) is False:
+                    _write(snap_path, _payload(label, terminal_path, False, CLOSED, None, [], deals))
+                    _write_quotes(quotes_path, label, terminal_path, False, CLOSED, None, {})
+                    time.sleep(CLOSED_SECONDS)
+                    continue
                 if not mt5.initialize(path=terminal_path, timeout=20000):
                     _write(snap_path, _payload(label, terminal_path, False, _error(mt5.last_error()), None, [], deals))
                     _write_quotes(quotes_path, label, terminal_path, False, _error(mt5.last_error()), None, {})

@@ -66,6 +66,7 @@ function setAppearance(theme, mode) {
   syncAppearance();
   renderDashboard();
   renderReview();
+  renderPortfolio();
 }
 // Font choice only restyles the page; the SVG charts inherit it, so nothing needs redrawing.
 const FONT_CHOICES = ["manrope", "jakarta", "plex", "grotesk", "sora", "inter", "system"];
@@ -81,7 +82,7 @@ let curveMode = localStorage.getItem("journal-cumulative-mode") === "percent" ? 
 
 // Every amount belongs to one visibility group. The eye button on a page flips that page's groups,
 // and Settings lets each group be flipped on its own.
-const HIDE_KEYS = ["balance", "pnl", "calendar", "charts", "review", "trades", "insights", "watchlist"];
+const HIDE_KEYS = ["balance", "pnl", "calendar", "charts", "review", "trades", "insights", "watchlist", "portfolio"];
 const HIDE_LABELS = {
   all: "all amounts",
   balance: "account balances",
@@ -92,12 +93,14 @@ const HIDE_LABELS = {
   trades: "trade amounts",
   insights: "insight amounts",
   watchlist: "watchlist amounts",
+  portfolio: "portfolio amounts",
 };
 const PAGE_KEYS = {
   overview: ["balance", "pnl", "calendar", "charts", "review"],
   log: ["trades"],
   insights: ["insights"],
   watchlist: ["watchlist"],
+  portfolio: ["portfolio"],
   settings: ["balance"],
 };
 const MASK = "••••••";
@@ -150,20 +153,23 @@ function setCurrency(xcd) {
   setHidden([], true);
 }
 function syncCurrencySwitch() {
-  const el = $("currency-switch");
-  if (!el) return;
   const base = baseCurrency();
-  const convertible = base && XCD_RATES[base];
-  const baseLabel = base === "USC" ? "USD" : base || "Account";
-  el.querySelector('[data-currency="base"]').textContent = baseLabel;
-  el.querySelectorAll("button[data-currency]").forEach((button) => {
-    const on = (button.dataset.currency === "XCD") === showXcd;
-    button.classList.toggle("on", on);
-    button.setAttribute("aria-pressed", on ? "true" : "false");
-  });
-  el.title = convertible
-    ? "Show amounts in Eastern Caribbean dollars (fixed rate 2.70 XCD = 1 USD)"
-    : "XCD conversion is available for USD accounts only";
+  const groups = [$("currency-switch"), ...document.querySelectorAll("[data-currency-switch]")].filter(Boolean);
+  for (const el of groups) {
+    // The Portfolio switch is about US dollar amounts whatever the selected MetaTrader account is.
+    const own = el.id === "currency-switch";
+    const code = own ? base : "USD";
+    const convertible = code && XCD_RATES[code];
+    el.querySelector('[data-currency="base"]').textContent = code === "USC" ? "USD" : code || "Account";
+    el.querySelectorAll("button[data-currency]").forEach((button) => {
+      const on = (button.dataset.currency === "XCD") === showXcd;
+      button.classList.toggle("on", on);
+      button.setAttribute("aria-pressed", on ? "true" : "false");
+    });
+    el.title = convertible
+      ? "Show amounts in Eastern Caribbean dollars (fixed rate 2.70 XCD = 1 USD)"
+      : "XCD conversion is available for USD accounts only";
+  }
 }
 function hiddenStamp() {
   return HIDE_KEYS.map((key) => (hidden.has(key) ? "1" : "0")).join("");
@@ -188,6 +194,7 @@ function setHidden(keys, on) {
   renderEditor();
   renderReview();
   renderWatchlist();
+  renderPortfolio();
 }
 function togglePage(page) {
   const keys = PAGE_KEYS[page] || [];
@@ -326,9 +333,49 @@ function renderStatus() {
     return;
   }
   const accounts = state.accounts.length;
-  $("status").textContent = live
+  const el = $("status");
+  const missing = missingTerminals();
+  el.classList.toggle("status-warn", missing.length > 0);
+  if (missing.length) {
+    el.textContent = `\u26A0\uFE0E MetaTrader offline: ${missing.join(", ")}`;
+    el.title = "These terminals were live before and the market is open. Open them, or check the weekend schedule.";
+    return;
+  }
+  el.title = "";
+  const saved = (state.accounts || []).filter((account) => account.live === false);
+  const savedAt = Math.max(0, ...saved.map((account) => Number(account.seen_at) || 0));
+  const savedText = savedAt ? ` · showing data saved ${new Date(savedAt * 1000).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" })}` : "";
+  if (!live && !goldMarketOpen()) {
+    el.textContent = `Market closed · MetaTrader paused for the weekend${savedText}`;
+    return;
+  }
+  if (!live && saved.length) {
+    el.textContent = `MetaTrader not connected${savedText}`;
+    return;
+  }
+  el.textContent = live
     ? `${accounts} account${accounts === 1 ? "" : "s"} · ${live} terminal${live === 1 ? "" : "s"} live · ${whenText}`
     : "Terminals found, waiting for a logged-in session";
+}
+
+// Gold trades from Sunday 6:00 PM to Friday 5:00 PM New York time (Windows and the browser handle daylight saving).
+// The weekend schedule closes MetaTrader at 4:50 PM Friday and reopens it at 6:05 PM Sunday; give it until 6:25 PM.
+function goldMarketOpen(date = new Date()) {
+  const ny = zonedParts(date, "America/New_York");
+  const minutes = ny.hour * 60 + ny.minute;
+  if (ny.weekday === "Sat") return false;
+  if (ny.weekday === "Fri" && minutes >= 16 * 60 + 50) return false;
+  if (ny.weekday === "Sun" && minutes < 18 * 60 + 25) return false;
+  return true;
+}
+// Terminals that have been live before (the server remembers them with their account number), but are not now.
+function missingTerminals() {
+  // The server remembers every terminal it has seen logged in (path -> account number).
+  const known = state.known_terminals || {};
+  if (!goldMarketOpen()) return [];
+  const live = new Set(state.terminals.filter((terminal) => terminal.connected).map((terminal) => terminal.path));
+  const present = new Set(state.terminals.map((terminal) => terminal.path));
+  return [...new Set(Object.keys(known).filter((path) => present.has(path) && !live.has(path)).map((path) => known[path]))];
 }
 
 function renderMetrics() {
@@ -433,7 +480,7 @@ function renderAccountSwitch() {
 }
 
 function pageName() {
-  return ["#log", "#watchlist", "#insights", "#news", "#settings"].includes(location.hash) ? location.hash.slice(1) : "overview";
+  return ["#log", "#watchlist", "#portfolio", "#insights", "#news", "#settings"].includes(location.hash) ? location.hash.slice(1) : "overview";
 }
 
 function showPage(name) {
@@ -441,9 +488,13 @@ function showPage(name) {
   const settings = name === "settings";
   const insights = name === "insights";
   const watchlist = name === "watchlist";
-  $("page-overview").hidden = log || settings || insights || watchlist;
+  const portfolio = name === "portfolio";
+  $("page-overview").hidden = log || settings || insights || watchlist || portfolio;
   $("page-log").hidden = !log;
   $("page-watchlist").hidden = !watchlist;
+  $("page-portfolio").hidden = !portfolio;
+  // Manual investments are separate from the MetaTrader accounts, so the account buttons do not apply.
+  $("account-switch").hidden = portfolio;
   $("page-insights").hidden = !insights;
   $("page-settings").hidden = !settings;
   document.querySelectorAll("#pages a, #settings-link").forEach((link) => {
@@ -460,7 +511,12 @@ function showPage(name) {
   if (settings) renderTerminals();
   if (watchlist) startWatch();
   else stopWatch();
-  if (!log && !settings && !insights && !watchlist) {
+  if (portfolio) {
+    renderPortfolio();
+    // Opening the page is the only thing that looks prices up (no timer): load what is stored, then ask for fresh prices.
+    loadPortfolio().then(() => refreshPortPrices(false));
+  }
+  if (!log && !settings && !insights && !watchlist && !portfolio) {
     dashStamp = "";
     renderDashboard();
   }
@@ -1105,7 +1161,7 @@ function calendarHtml(days) {
     const classes = ["day", traded ? tone(day.net) : "", day.key === today ? "today" : "", day.key === filters.day ? "selected" : ""]
       .filter(Boolean)
       .join(" ");
-    const profit = traded ? `<span class="p ${tone(day.net)}">${amount("calendar", day.net)}</span><span class="c">${day.count} trade${day.count === 1 ? "" : "s"}</span>` : "";
+    const profit = traded ? `<span class="p ${tone(day.net)}">${amount("calendar", day.net)}</span><span class="c">${day.count}<span class="cl"> trade${day.count === 1 ? "" : "s"}</span><span class="cs"> tr</span></span>` : "";
     const spoken = traded ? `${day.key} ${isHidden("calendar") ? "amount hidden" : money(day.net)}` : day.key;
     return `<button type="button" class="${classes}" data-day="${day.key}" style="--a:${alpha}" aria-label="${esc(spoken)}" ${traded ? "" : "disabled"}>${`<span class="d">${day.day}</span>`}${profit}</button>`;
   }).join("");
@@ -1563,7 +1619,7 @@ function renderSessionClocks() {
     const time=new Intl.DateTimeFormat(undefined,{timeZone:def.zone,hour:"2-digit",minute:"2-digit",hour12:true}).format(now);
     const city=def.name==="Asia · Tokyo"?"Tokyo":def.name;
     const marketLabel = city;
-    return `<div class="session-row"><div class="session-city"><strong>${esc(marketLabel)}</strong><span class="session-pill ${state}">${esc(status)}</span><small>${always ? "24/5 · Sun night–Fri" : time}</small>${note?`<small class="note${early?" early":""}">${esc(note)}</small>`:""}</div><div class="session-track" data-state="${state}" aria-label="${esc(city)} ${esc(status)}, session hours on a 24 hour local timeline">${bar}</div></div>`;
+    return `<div class="session-row"><div class="session-city"><strong>${esc(marketLabel)}</strong><span class="session-pill ${state}">${esc(status)}</span>${always ? "" : `<small>${time}</small>`}${note?`<small class="note${early?" early":""}">${esc(note)}</small>`:""}</div><div class="session-track" data-state="${state}" aria-label="${esc(city)} ${esc(status)}, session hours on a 24 hour local timeline">${bar}</div></div>`;
   }).join("");
   $("session-clocks").innerHTML=`<div class="session-body"><div class="session-rows">${rows}</div><div class="session-now" style="left:calc(${localHour/24*100}% + ${labelOffset*(1-localHour/24)}px)" aria-hidden="true"><span>${esc(nowTime)}</span></div></div><div class="session-legend"><span><i class="legend-dot asia"></i>Asia / Tokyo</span><span><i class="legend-dot london"></i>London</span><span><i class="legend-dot new-york"></i>New York</span><span><i class="legend-dot gold"></i>Gold</span><span><i class="legend-dot nasdaq"></i>NASDAQ</span><span><i class="legend-dot sp500"></i>S&amp;P 500</span><span class="session-local-zone">${esc(Intl.DateTimeFormat().resolvedOptions().timeZone||"Local time")}</span></div><div class="session-legend session-key"><span><i class="key key-open"></i>Open</span><span><i class="key key-ext"></i>Pre-Market / Post-Market</span><span><i class="key key-closed"></i>Closed</span></div>`;
   // Place the line from the real track position (column widths change with screen size) and keep the time tag inside the card.
@@ -1603,13 +1659,206 @@ function renderInsights() {
   $("weekday-insight").innerHTML=insightBarChart(weekdays);
   $("session-insight").innerHTML=insightBarChart(sessions);
   $("time-insight").innerHTML=insightBarChart(buckets);
+  renderMoreInsights(closed);
+}
+
+// ---- more insights: all from closed trades of the selected account ----
+const insNet = (trade) => Number(trade.net || 0);
+const insMoney = (value) => amount("insights", value);
+const insPct = (value) => (value == null || !isFinite(value) ? "–" : `${value.toFixed(0)}%`);
+function insGroup(label, trades) {
+  const wins = trades.filter((trade) => insNet(trade) > 0).length;
+  return { label, net: trades.reduce((sum, trade) => sum + insNet(trade), 0), count: trades.length, winRate: trades.length ? (wins / trades.length) * 100 : null };
+}
+function insightBars(rows) {
+  if (!rows.length || !rows.some((row) => row.count)) return `<p class="sub">No closed trades yet.</p>`;
+  const max = Math.max(...rows.map((row) => Math.abs(row.net)), 0.01);
+  return `<div class="insight-bars">${rows.map((row) => {
+    const width = Math.max(1, (Math.abs(row.net) / max) * 50);
+    const left = row.net < 0 ? 50 - width : 50;
+    const rate = row.winRate == null ? "" : ` · ${insPct(row.winRate)} won`;
+    return `<div class="insight-bar-row"><span class="insight-label">${esc(row.label)}</span><div class="insight-track"><i class="insight-fill ${tone(row.net)}" style="left:${left.toFixed(1)}%;width:${width.toFixed(1)}%"></i></div><strong class="insight-value ${tone(row.net)}">${insMoney(row.net)}</strong><small>${row.count} trade${row.count === 1 ? "" : "s"}${rate}</small></div>`;
+  }).join("")}</div>`;
+}
+function insStats(items) {
+  return `<div class="ins-stats">${items.map(([label, value, cls]) => `<div><span>${esc(label)}</span><b class="${cls || ""}">${value}</b></div>`).join("")}</div>`;
+}
+function insDuration(seconds) {
+  if (!(seconds > 0)) return "–";
+  if (seconds < 60) return `${Math.round(seconds)}s`;
+  if (seconds < 3600) return `${Math.round(seconds / 60)}m`;
+  if (seconds < 86400) return `${(seconds / 3600).toFixed(1)}h`;
+  return `${(seconds / 86400).toFixed(1)}d`;
+}
+function insEmpty(id) { $(id).innerHTML = `<p class="sub">No closed trades yet.</p>`; }
+
+function renderMoreInsights(closed) {
+  const ids = ["side-insight", "hold-insight", "streak-insight", "lot-insight", "edge-insight", "pace-insight", "cost-insight", "extreme-insight"];
+  if (!closed.length) { ids.forEach(insEmpty); return; }
+  const byTime = [...closed].sort((a, b) => a.close_time - b.close_time);
+  const wins = closed.filter((trade) => insNet(trade) > 0);
+  const losses = closed.filter((trade) => insNet(trade) < 0);
+
+  // 1. Long vs short, overall and per symbol
+  const longs = closed.filter((trade) => trade.side !== "short");
+  const shorts = closed.filter((trade) => trade.side === "short");
+  const symbols = [...new Set(closed.map((trade) => trade.symbol))];
+  const sideRows = symbols.map((symbol) => {
+    const l = longs.filter((trade) => trade.symbol === symbol), s = shorts.filter((trade) => trade.symbol === symbol);
+    return { symbol, l: insGroup("", l), s: insGroup("", s) };
+  }).sort((a, b) => (b.l.count + b.s.count) - (a.l.count + a.s.count));
+  const cell = (g) => g.count ? `<span class="${tone(g.net)}">${insMoney(g.net)}</span><small>${g.count} · ${insPct(g.winRate)}</small>` : `<span class="muted">–</span>`;
+  $("side-insight").innerHTML = insightBars([insGroup("Long", longs), insGroup("Short", shorts)]) +
+    `<table class="ins-table"><thead><tr><th>Symbol</th><th>Long</th><th>Short</th></tr></thead><tbody>${sideRows.map((row) => `<tr><td>${esc(row.symbol)}</td><td>${cell(row.l)}</td><td>${cell(row.s)}</td></tr>`).join("")}</tbody></table>`;
+
+  // 2. Hold time
+  const held = (trade) => Math.max(0, trade.close_time - (trade.open_time || trade.close_time));
+  const holdBuckets = [["Under 5m", 0, 300], ["5–30m", 300, 1800], ["30m–2h", 1800, 7200], ["2h–1d", 7200, 86400], ["Over 1d", 86400, Infinity]];
+  const avgHold = (list) => (list.length ? list.reduce((sum, trade) => sum + held(trade), 0) / list.length : 0);
+  const winHold = avgHold(wins), lossHold = avgHold(losses);
+  $("hold-insight").innerHTML = insStats([
+    ["Avg winner held", insDuration(winHold), "gain"],
+    ["Avg loser held", insDuration(lossHold), "loss"],
+  ]) + insightBars(holdBuckets.map(([label, lo, hi]) => insGroup(label, closed.filter((trade) => held(trade) >= lo && held(trade) < hi))).filter((row) => row.count)) +
+    (losses.length && wins.length && lossHold > winHold * 1.5 ? `<p class="sub ins-flag">You hold losers ${(lossHold / Math.max(winHold, 1)).toFixed(1)}× longer than winners.</p>` : "");
+
+  // 3. Streaks, and how the trade after a loss does
+  let best = 0, worst = 0, run = 0, current = 0;
+  for (const trade of byTime) {
+    const n = insNet(trade);
+    if (n > 0) run = run > 0 ? run + 1 : 1;
+    else if (n < 0) run = run < 0 ? run - 1 : -1;
+    else run = 0;
+    best = Math.max(best, run); worst = Math.min(worst, run);
+  }
+  current = run;
+  const after = byTime.slice(1).filter((trade, i) => insNet(byTime[i]) < 0);
+  const afterGroup = insGroup("", after), all = insGroup("", closed);
+  const afterAvg = after.length ? afterGroup.net / after.length : null, allAvg = all.net / closed.length;
+  $("streak-insight").innerHTML = insStats([
+    ["Longest win streak", `${best}`, "gain"],
+    ["Longest loss streak", `${-worst}`, "loss"],
+    ["Current streak", current > 0 ? `${current} won` : current < 0 ? `${-current} lost` : "–", current > 0 ? "gain" : current < 0 ? "loss" : ""],
+  ]) + `<table class="ins-table"><thead><tr><th></th><th>Win rate</th><th>Avg result</th></tr></thead><tbody>
+      <tr><td>Trade after a loss</td><td>${insPct(afterGroup.winRate)}</td><td class="${tone(afterAvg || 0)}">${afterAvg == null ? "–" : insMoney(afterAvg)}</td></tr>
+      <tr><td>All trades</td><td>${insPct(all.winRate)}</td><td class="${tone(allAvg)}">${insMoney(allAvg)}</td></tr></tbody></table>` +
+    (after.length >= 5 && afterAvg < allAvg && afterGroup.winRate < all.winRate - 5 ? `<p class="sub ins-flag">Trades right after a loss do worse than usual.</p>` : "");
+
+  // 4. Lot size: exact sizes when there are few, otherwise four equal-count bands
+  const sizes = [...new Set(closed.map((trade) => Number(trade.volume || 0)))].sort((a, b) => a - b);
+  let lotRows;
+  const lot = (v) => (+v).toFixed(2).replace(/\.?0+$/, "") || "0";
+  if (sizes.length <= 6) {
+    lotRows = sizes.map((size) => insGroup(`${lot(size)} lot${size === 1 ? "" : "s"}`, closed.filter((trade) => Number(trade.volume || 0) === size)));
+  } else {
+    const bands = [[0, 0.01], [0.02, 0.04], [0.05, 0.09], [0.1, 0.49], [0.5, 0.99], [1, Infinity]];
+    lotRows = bands.map(([lo, hi]) => insGroup(hi === Infinity ? `${lot(lo)}+ lots` : lo === 0 ? `${lot(hi)} lots` : `${lot(lo)}–${lot(hi)}`,
+      closed.filter((trade) => { const v = Math.round(Number(trade.volume || 0) * 100) / 100; return v >= lo && v <= hi; })));
+  }
+  $("lot-insight").innerHTML = insightBars(lotRows.filter((row) => row.count));
+
+  // 5. Edge by symbol: expectancy and profit factor
+  const edge = symbols.map((symbol) => {
+    const list = closed.filter((trade) => trade.symbol === symbol);
+    const w = list.filter((trade) => insNet(trade) > 0), l = list.filter((trade) => insNet(trade) < 0);
+    const gp = w.reduce((sum, trade) => sum + insNet(trade), 0), gl = -l.reduce((sum, trade) => sum + insNet(trade), 0);
+    return { symbol, count: list.length, rate: (w.length / list.length) * 100, avgWin: w.length ? gp / w.length : null, avgLoss: l.length ? -gl / l.length : null,
+      exp: (gp - gl) / list.length, pf: gl ? gp / gl : gp > 0 ? Infinity : null, net: gp - gl };
+  }).sort((a, b) => b.net - a.net);
+  const pf = (v) => (v == null ? "–" : v === Infinity ? "∞" : v.toFixed(2));
+  $("edge-insight").innerHTML = `<div class="ins-scroll"><table class="ins-table ins-edge"><thead><tr><th>Symbol</th><th>Trades</th><th>Win rate</th><th>Avg win</th><th>Avg loss</th><th>Per trade</th><th>Profit factor</th><th>Net</th></tr></thead><tbody>${edge.map((row) => `<tr>
+      <td>${esc(row.symbol)}</td><td>${row.count}</td><td>${insPct(row.rate)}</td>
+      <td class="gain">${row.avgWin == null ? "–" : insMoney(row.avgWin)}</td><td class="loss">${row.avgLoss == null ? "–" : insMoney(row.avgLoss)}</td>
+      <td class="${tone(row.exp)}">${insMoney(row.exp)}</td><td class="${row.pf != null && row.pf < 1 ? "loss" : row.pf > 1 ? "gain" : ""}">${pf(row.pf)}</td><td class="${tone(row.net)}">${insMoney(row.net)}</td></tr>`).join("")}</tbody></table></div>
+    <p class="sub">Per trade is what each trade earned on average. Profit factor above 1 means the symbol makes more than it loses.</p>`;
+
+  // 6. Trades per day
+  const days = new Map();
+  for (const trade of closed) { const key = dayKey(trade.close_time); days.set(key, [...(days.get(key) || []), trade]); }
+  const paceBands = [["1 trade", 1, 1], ["2 trades", 2, 2], ["3–4 trades", 3, 4], ["5+ trades", 5, Infinity]];
+  const paceRows = paceBands.map(([label, lo, hi]) => {
+    const list = [...days.values()].filter((day) => day.length >= lo && day.length <= hi);
+    const net = list.reduce((sum, day) => sum + day.reduce((s, trade) => s + insNet(trade), 0), 0);
+    const green = list.filter((day) => day.reduce((s, trade) => s + insNet(trade), 0) > 0).length;
+    return { label, net: list.length ? net / list.length : 0, count: list.length, green: list.length ? (green / list.length) * 100 : null };
+  }).filter((row) => row.count);
+  $("pace-insight").innerHTML = `<p class="sub">Average result per day, by how many trades you closed that day.</p>` +
+    insightBars(paceRows.map((row) => ({ ...row, winRate: null }))).replace(/(\d+) trades?<\/small>/g, "$1 days</small>").replace(/>1 days</g, ">1 day<") +
+    `<p class="sub">${paceRows.map((row) => `${esc(row.label)}: ${insPct(row.green)} green`).join(" · ")}</p>`;
+
+  // 7. Costs
+  const costOf = (trade) => Number(trade.commission || 0) + Number(trade.swap || 0) + Number(trade.fee || 0);
+  const gross = closed.reduce((sum, trade) => sum + Number(trade.profit || 0), 0);
+  const comm = closed.reduce((sum, trade) => sum + Number(trade.commission || 0) + Number(trade.fee || 0), 0);
+  const swap = closed.reduce((sum, trade) => sum + Number(trade.swap || 0), 0);
+  const costs = comm + swap;
+  const share = (c, g) => (g > 0 ? insPct((-c / g) * 100) : "–");
+  const costRows = symbols.map((symbol) => {
+    const list = closed.filter((trade) => trade.symbol === symbol);
+    return { symbol, gross: list.reduce((s, trade) => s + Number(trade.profit || 0), 0), cost: list.reduce((s, trade) => s + costOf(trade), 0) };
+  }).filter((row) => row.cost).sort((a, b) => a.cost - b.cost);
+  $("cost-insight").innerHTML = insStats([
+    ["Commission", insMoney(comm), tone(comm)],
+    ["Swap", insMoney(swap), tone(swap)],
+    ["Share of gross profit", share(costs, gross), costs < 0 ? "loss" : ""],
+  ]) + (costRows.length ? `<table class="ins-table"><thead><tr><th>Symbol</th><th>Gross</th><th>Costs</th><th>Share</th></tr></thead><tbody>${costRows.map((row) => `<tr><td>${esc(row.symbol)}</td><td class="${tone(row.gross)}">${insMoney(row.gross)}</td><td class="${tone(row.cost)}">${insMoney(row.cost)}</td><td>${share(row.cost, row.gross)}</td></tr>`).join("")}</tbody></table>` : `<p class="sub">No commissions or swaps recorded.</p>`);
+
+  // 8. Best and worst trades: click to open in the trade log
+  const list = (items) => items.map((trade) => `<button type="button" class="ins-trade" data-ins-trade="${esc(trade.key)}">
+      <span>${esc(trade.symbol)} <small>${esc(trade.side)} · ${lot(trade.volume)} lot${Number(trade.volume) === 1 ? "" : "s"}</small></span><small>${esc(when(trade.close_time))}</small><b class="${tone(insNet(trade))}">${insMoney(insNet(trade))}</b></button>`).join("");
+  const top = [...closed].sort((a, b) => insNet(b) - insNet(a));
+  const bestFive = top.filter((trade) => insNet(trade) > 0).slice(0, 5);
+  const worstFive = top.filter((trade) => insNet(trade) < 0).reverse().slice(0, 5);
+  $("extreme-insight").innerHTML = `<div class="ins-extremes"><div><h4>Best</h4>${list(bestFive) || `<p class="sub">No winners yet.</p>`}</div><div><h4>Worst</h4>${list(worstFive) || `<p class="sub">No losers yet.</p>`}</div></div>`;
+}
+
+// ---- server status (Overview) ----
+const server = { lastOk: 0, lastFail: 0, ms: 0, startedAt: 0 };
+function serverAgo(seconds) {
+  if (seconds < 90) return `${Math.max(1, Math.round(seconds))}s`;
+  if (seconds < 5400) return `${Math.round(seconds / 60)}m`;
+  if (seconds < 172800) return `${Math.round(seconds / 3600)}h`;
+  return `${Math.round(seconds / 86400)}d`;
+}
+function renderServerLive() {
+  const pill = $("server-live");
+  if (!pill) return;
+  const now = Date.now();
+  let state_ = "wait", text = "Connecting…", title = "";
+  const quiet = server.lastOk ? (now - server.lastOk) / 1000 : Infinity;
+  if (server.lastFail > server.lastOk) {
+    state_ = "off";
+    text = server.lastOk ? `Server offline · ${serverAgo(quiet)}` : "Server offline";
+    title = server.lastOk ? `No answer from the journal server since ${new Date(server.lastOk).toLocaleTimeString()}.` : "The journal server is not answering.";
+  } else if (server.lastOk && quiet > 12) {
+    state_ = "slow";
+    text = `Server not answering · ${serverAgo(quiet)}`;
+    title = `Last answer at ${new Date(server.lastOk).toLocaleTimeString()}.`;
+  } else if (server.lastOk) {
+    const slow = server.ms > 2000;
+    state_ = slow ? "slow" : "live";
+    const up = server.startedAt ? ` · up ${serverAgo(now / 1000 - server.startedAt)}` : "";
+    text = `${slow ? "Server slow" : "Server online"}${up}`;
+    const live = (state.terminals || []).filter((terminal) => terminal.connected).length;
+    title = `Journal server answered in ${server.ms} ms.` +
+      (server.startedAt ? ` Running since ${new Date(server.startedAt * 1000).toLocaleString()}.` : "") +
+      ` MetaTrader: ${live} of ${(state.terminals || []).length} terminals live.`;
+  }
+  pill.dataset.state = state_;
+  pill.title = title;
+  $("server-live-text").textContent = text;
 }
 
 async function refresh() {
   try {
+    const began = performance.now();
     const response = await fetch("/api/state");
     if (!response.ok) throw new Error(String(response.status));
     state = await response.json();
+    server.ms = Math.round(performance.now() - began);
+    server.lastOk = Date.now();
+    server.startedAt = (state.server && state.server.started_at) || 0;
+    renderServerLive();
     if (filters.account !== "all" && !state.accounts.some(a => accountKey(a) === filters.account)) {
       filters.account = "all";
       localStorage.setItem("journal-account", "all");
@@ -1626,7 +1875,10 @@ async function refresh() {
     renderDashboard();
     renderReview();
     renderWatchlist();
+    renderPortTrading();
   } catch (error) {
+    server.lastFail = Date.now();
+    renderServerLive();
     $("status").textContent = "Journal server is not responding";
   }
 }
@@ -2188,6 +2440,936 @@ function bindWatchlist() {
   });
 }
 
+// ---------------------------------------------------------------------------------------------
+// Portfolio: investments entered by hand (stocks, ETFs, funds, crypto) on any platform.
+// The server does the maths (average cost, profit, value over time); this page enters and shows it.
+// A holding is worth its quantity times its newest price: one the server looked up online, one you typed in,
+// or the price of your latest trade. Prices are looked up when this page is opened (and by the Refresh button),
+// never on a timer.
+
+const PORT_KINDS = { stock: "Stock", etf: "ETF", fund: "Fund", crypto: "Crypto", other: "Other" };
+const PORT_STALE_SECONDS = 3 * 86400;
+const PORT_FEEDS = { yahoo: "Yahoo Finance", nasdaq: "Nasdaq", binance: "Binance", coinbase: "Coinbase" };
+
+let port = null;            // newest answer from /api/investments
+let portStatus = "idle";    // idle, loading, ready, missing (server without the feature) or failed
+let portLoading = false;
+let portCurrency = "";
+try { portCurrency = localStorage.getItem("journal-port-currency") || ""; } catch (error) {}
+let portFilter = "";        // symbol shown in the transaction list ("" = all)
+let portForm = null;        // null while the form is closed, else { id } (id is null for a new transaction)
+let portSide = "buy";
+let portPriceEdit = "";     // symbol whose price is being typed
+let portFocusPrice = false;
+let portArm = 0;            // transaction waiting for a second press on Delete
+let portArmTimer = 0;
+let portNoteTimer = 0;
+let portChartModel = null;
+let portBusy = false;       // a price lookup is running
+let portLookupError = "";   // why the last lookup request could not be made at all
+let portDraft = null;       // what was typed in the price editor, kept when the list is redrawn
+
+function portQty(value) {
+  if (isHidden("portfolio")) return MASK;
+  return Number(value).toLocaleString(undefined, { maximumFractionDigits: 9 });
+}
+// Price per unit, converted like every other amount (so XCD mode shows XCD everywhere).
+function portUnit(value, currency) {
+  const n = Number(value || 0) * xcdRate(currency);
+  return n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: Math.abs(n) >= 1 ? 4 : 8 });
+}
+function portPrivateUnit(value, currency) {
+  return isHidden("portfolio") ? MASK : portUnit(value, currency);
+}
+function portMoney(value, currency) {
+  return amount("portfolio", value, currency);
+}
+function portSigned(value, currency) {
+  if (isHidden("portfolio")) return MASK;
+  if (Math.abs(Number(value) * xcdRate(currency)) < 0.005) return money(0, currency);
+  return `${Number(value) > 0 ? "+" : ""}${money(value, currency)}`;
+}
+function portAge(unix) {
+  const seconds = Math.max(0, Date.now() / 1000 - unix);
+  if (seconds < 90) return "just now";
+  if (seconds < 3600) return `${Math.round(seconds / 60)}m ago`;
+  if (seconds < 86400) return `${Math.round(seconds / 3600)}h ago`;
+  const days = Math.round(seconds / 86400);
+  return days < 60 ? `${days}d ago` : `${Math.round(days / 30)}mo ago`;
+}
+function portDate(unix) {
+  return new Date(unix * 1000).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
+}
+function portClock(unix) {
+  return new Date(unix * 1000).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+}
+function portLocal(unix) {
+  const d = new Date(unix * 1000);
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+function portPlain(value) {
+  return Number(value).toFixed(9).replace(/0+$/, "").replace(/\.$/, "");
+}
+
+// How a holding's price is found: mode "auto" is looked up online, "manual" stays as typed; ticker overrides the symbol.
+function portSetting(symbol) {
+  const found = port && port.sources ? port.sources[symbol] : null;
+  return found || { mode: "auto", ticker: "", ok: null, error: "", checked_at: null, source: "" };
+}
+function portAutoPositions() {
+  return port ? port.portfolio.positions.filter((item) => portSetting(item.symbol).mode === "auto") : [];
+}
+
+function portSymbols() {
+  return port ? [...new Set(port.transactions.map((tx) => tx.symbol))].sort() : [];
+}
+function portLatest(symbol) {
+  return port ? port.transactions.find((tx) => tx.symbol === symbol) || null : null; // newest first
+}
+function portPosition(symbol) {
+  return port ? port.portfolio.positions.find((item) => item.symbol === symbol) || null : null;
+}
+// ---- MetaTrader accounts on the Portfolio page ----
+// Every account the journal sees (the account buttons do not apply here). US cent accounts count as dollars.
+function portAccounts() {
+  return (state.accounts || []).map((account) => {
+    const code = String(account.currency || "USD").toUpperCase();
+    const scale = code === "USC" ? 0.01 : 1;
+    return {
+      key: accountKey(account),
+      login: account.login,
+      name: account.name || "",
+      server: account.server || "",
+      currency: code === "USC" ? "USD" : code,
+      cents: code === "USC",
+      balance: Number(account.balance || 0) * scale,
+      equity: Number(account.equity || 0) * scale,
+      floating: Number(account.profit || 0) * scale,
+      live: instancesFor(account).some((instance) => instance.connected),
+    };
+  });
+}
+function portTrading(currency) {
+  const list = portAccounts().filter((account) => account.currency === currency);
+  return {
+    list,
+    count: list.length,
+    balance: list.reduce((sum, account) => sum + account.balance, 0),
+    equity: list.reduce((sum, account) => sum + account.equity, 0),
+    floating: list.reduce((sum, account) => sum + account.floating, 0),
+  };
+}
+function portCurrencyList() {
+  const list = port ? port.portfolio.totals.map((item) => item.currency) : [];
+  for (const account of portAccounts()) if (!list.includes(account.currency)) list.push(account.currency);
+  return list;
+}
+function portActiveCurrency() {
+  const list = portCurrencyList();
+  if (!list.length) return "";
+  if (list.includes(portCurrency)) return portCurrency;
+  // Prefer the currency that holds the most investments, as before
+  return port && port.portfolio.totals.length ? port.portfolio.totals[0].currency : list[0];
+}
+function portEmptyTotal(currency) {
+  return { currency, value: 0, cost: 0, realized: 0, fees: 0, count: 0, unrealized: 0, unrealized_pct: null };
+}
+
+let portTradingStamp = "";
+function renderPortAccounts(currency) {
+  const { list } = portTrading(currency);
+  const box = $("port-trading-box");
+  box.hidden = list.length === 0;
+  if (!list.length) return;
+  $("port-trading").innerHTML = list.map((account) => {
+    const detail = [account.name, account.server, account.cents ? "cent account, shown in dollars" : ""].filter(Boolean).join(" · ");
+    return `<div class="port-acct" role="listitem">
+      <div class="a-name"><b>${esc(account.login)}</b><span class="p-name">${esc(detail)}</span><span class="a-state" data-live="${account.live ? "1" : "0"}">${account.live ? "Live" : "Offline"}</span></div>
+      <div data-label="Balance"><b>${esc(portMoney(account.balance, currency))}</b><small>${esc(shownCurrency(currency))}</small></div>
+      <div data-label="Equity"><b>${esc(portMoney(account.equity, currency))}</b><small>${esc(shownCurrency(currency))}</small></div>
+      <div data-label="Floating"><b class="${tone(account.floating)}">${esc(portSigned(account.floating, currency))}</b><small>${esc(shownCurrency(currency))}</small></div>
+    </div>`;
+  }).join("");
+}
+// Called every time the MetaTrader state refreshes: only the parts that show account numbers are redrawn.
+function renderPortTrading() {
+  const page = $("page-portfolio");
+  if (!page || page.hidden || portStatus !== "ready" || !port || !port.transactions.length) return;
+  const currency = portActiveCurrency();
+  const stamp = JSON.stringify([currency, showXcd, hiddenStamp(), portAccounts()]);
+  if (stamp === portTradingStamp) return;
+  portTradingStamp = stamp;
+  renderPortCurrencies(portCurrencyList(), currency);
+  renderPortSummary(port.portfolio.totals.find((item) => item.currency === currency) || portEmptyTotal(currency), currency);
+  renderPortAccounts(currency);
+}
+
+function portFlash(text, bad) {
+  const note = $("port-note");
+  note.textContent = text;
+  note.dataset.bad = bad ? "1" : "0";
+  clearTimeout(portNoteTimer);
+  if (text) portNoteTimer = setTimeout(() => { note.textContent = ""; }, 8000);
+  if (text && bad) note.scrollIntoView({ block: "center", behavior: "smooth" });
+}
+
+async function portSend(method, url, body) {
+  const response = await fetch(url, {
+    method,
+    cache: "no-store",
+    headers: body ? { "Content-Type": "application/json" } : undefined,
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (!response.ok) {
+    let detail = `The server answered ${response.status}`;
+    try {
+      const data = await response.json();
+      if (typeof data.detail === "string") detail = data.detail;
+      else if (Array.isArray(data.detail)) detail = data.detail.map((item) => item.msg).join("; ");
+    } catch (error) {}
+    const failure = new Error(detail);
+    failure.status = response.status;
+    throw failure;
+  }
+  return response.json();
+}
+
+async function loadPortfolio() {
+  if (portLoading) return;
+  portLoading = true;
+  if (!port) {
+    portStatus = "loading";
+    renderPortfolio();
+  }
+  try {
+    port = await portSend("GET", "/api/investments");
+    portStatus = "ready";
+  } catch (error) {
+    if (port) portFlash("Could not refresh your investments just now.", true);
+    else portStatus = error.status === 404 ? "missing" : "failed";
+  }
+  portLoading = false;
+  renderPortfolio();
+}
+
+async function refreshPortPrices(force) {
+  if (portBusy || portStatus !== "ready" || !port || !portAutoPositions().length) {
+    renderPortLive();
+    return;
+  }
+  portBusy = true;
+  portLookupError = "";
+  renderPortLive();
+  try {
+    port = await portSend("POST", "/api/investments/refresh", { force: !!force });
+  } catch (error) {
+    portLookupError = error.status === 404 || error.status === 405
+      ? "Your journal server needs to be closed and started again to look up prices."
+      : error.message;
+  }
+  portBusy = false;
+  renderPortfolio();
+}
+
+function renderPortLive() {
+  const pill = $("port-live");
+  if (!pill) return;
+  const ready = portStatus === "ready" && port;
+  const auto = ready ? portAutoPositions() : [];
+  let state = "wait";
+  let label = "Prices";
+  let detail = "";
+  if (!ready) {
+    label = "Prices";
+  } else if (portBusy) {
+    label = "Updating prices…";
+  } else if (portLookupError) {
+    state = "off";
+    label = "Could not fetch prices";
+    detail = portLookupError;
+  } else if (!auto.length) {
+    label = port.portfolio.positions.length ? "Automatic prices are off" : "No open holdings";
+  } else {
+    const seen = auto.map((item) => ({ symbol: item.symbol, ...portSetting(item.symbol) }));
+    const bad = seen.filter((entry) => entry.ok === false);
+    const good = seen.filter((entry) => entry.ok === true);
+    const when = Math.max(0, ...seen.map((entry) => entry.checked_at || 0));
+    detail = bad.map((entry) => `${entry.symbol}: ${entry.error}`).join("\n");
+    if (!bad.length && good.length) {
+      state = "live";
+      label = `Prices updated ${portAge(when)}`;
+      detail = `Looked up ${chartWhen(when)}`;
+    } else if (bad.length && good.length) {
+      state = "slow";
+      label = `${bad.length} of ${seen.length} not updating`;
+    } else if (bad.length) {
+      state = "off";
+      label = "Could not fetch prices";
+    } else {
+      label = "Prices not checked yet";
+    }
+  }
+  pill.dataset.state = state;
+  pill.dataset.busy = portBusy ? "1" : "0";
+  pill.title = detail;
+  $("port-live-text").textContent = label;
+  $("port-refresh").disabled = !ready || portBusy || !auto.length;
+}
+
+// ---- chart ----
+
+function portDecimals(step) {
+  for (let d = 0; d < 9; d++) {
+    const scaled = step * 10 ** d;
+    if (Math.abs(scaled - Math.round(scaled)) < 1e-9 * Math.max(1, scaled)) return d;
+  }
+  return 8;
+}
+
+// Round tick marks for a value axis: about four steps of 1, 2, 2.5 or 5 times a power of ten.
+function portTicks(low, high) {
+  const floorAtZero = low >= 0;
+  const pad = high > low ? (high - low) * 0.08 : Math.max(Math.abs(high) * 0.05, 1);
+  low -= pad;
+  high += pad;
+  if (floorAtZero && low < 0) low = 0;
+  const raw = (high - low) / 4;
+  const base = 10 ** Math.floor(Math.log10(raw));
+  const step = [1, 2, 2.5, 5, 10].map((m) => m * base).find((s) => s >= raw * 0.999) || 10 * base;
+  const min = Math.floor(low / step + 1e-9) * step;
+  const max = Math.ceil(high / step - 1e-9) * step;
+  const ticks = [];
+  for (let v = min; v <= max + step / 1000; v += step) ticks.push(Math.round(v / step) * step);
+  return { min, max, step, ticks };
+}
+
+function portAxisDate(unix, spanDays) {
+  const d = new Date(unix * 1000);
+  if (spanDays < 2) return d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  if (spanDays < 330) return d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  return d.toLocaleDateString(undefined, { month: "short", year: "2-digit" });
+}
+
+function drawPortChart() {
+  const box = $("port-chart");
+  if (!box || !port || $("port-body").hidden) return;
+  const currency = portActiveCurrency();
+  const series = port.portfolio.history[currency] || [];
+  portChartModel = null;
+  if (series.length < 2) {
+    box.innerHTML = `<p class="sub port-chart-empty">The chart needs two moments in time. It fills in as you add trades and update prices.</p>`;
+    return;
+  }
+  const k = xcdRate(currency);
+  const masked = isHidden("portfolio");
+  const width = Math.max(280, Math.round(box.clientWidth) || 640);
+  const height = width < 520 ? 210 : 260;
+  const values = series.map((point) => point.value * k);
+  const costs = series.map((point) => point.cost * k);
+  const scale = portTicks(Math.min(...values, ...costs), Math.max(...values, ...costs));
+  const digits = portDecimals(scale.step);
+  const labels = scale.ticks.map((tick) => tick.toLocaleString(undefined, { minimumFractionDigits: digits, maximumFractionDigits: digits }));
+  const padL = masked ? 10 : Math.max(...labels.map((text) => text.length)) * 6.6 + 16;
+  const padR = 14, padT = 14, padB = 26;
+  const t0 = series[0].t, t1 = series[series.length - 1].t;
+  const plotW = width - padL - padR;
+  const x = (t) => padL + ((t - t0) / (t1 - t0)) * plotW;
+  const y = (v) => padT + (1 - (v - scale.min) / (scale.max - scale.min)) * (height - padT - padB);
+  const ink = chartInk();
+  const grid = scale.ticks.map((tick) => `<line x1="${padL}" x2="${width - padR}" y1="${y(tick).toFixed(1)}" y2="${y(tick).toFixed(1)}" stroke="${ink.line}" stroke-width="1"></line>`).join("");
+  const yText = masked ? "" : scale.ticks.map((tick, i) => `<text x="${padL - 8}" y="${(y(tick) + 4).toFixed(1)}" text-anchor="end" fill="${ink.muted}" font-size="11">${esc(labels[i])}</text>`).join("");
+  const spanDays = (t1 - t0) / 86400;
+  const xText = [0, 1, 2, 3, 4].map((i) => {
+    const t = t0 + ((t1 - t0) * i) / 4;
+    const anchor = i === 0 ? "start" : i === 4 ? "end" : "middle";
+    return `<text x="${x(t).toFixed(1)}" y="${height - 7}" text-anchor="${anchor}" fill="${ink.muted}" font-size="10">${esc(portAxisDate(t, spanDays))}</text>`;
+  }).join("");
+  const line = series.map((point, i) => `${i ? "L" : "M"}${x(point.t).toFixed(1)},${y(point.value * k).toFixed(1)}`).join(" ");
+  const area = `${line} L${x(t1).toFixed(1)},${(height - padB).toFixed(1)} L${x(t0).toFixed(1)},${(height - padB).toFixed(1)} Z`;
+  let cost = `M${x(t0).toFixed(1)},${y(series[0].cost * k).toFixed(1)}`;
+  for (let i = 1; i < series.length; i++) cost += ` H${x(series[i].t).toFixed(1)} V${y(series[i].cost * k).toFixed(1)}`;
+  const last = series[series.length - 1];
+  box.innerHTML = `<svg class="chart port-svg" viewBox="0 0 ${width} ${height}" width="100%" height="${height}" role="img" aria-label="Portfolio value over time">
+    ${grid}${yText}${xText}
+    <path d="${area}" fill="${ink.growth}" opacity="0.12"></path>
+    <path d="${cost}" fill="none" stroke="${ink.muted}" stroke-width="1.6" stroke-dasharray="5 4" stroke-linejoin="round"></path>
+    <path class="p-line" d="${line}" fill="none" stroke="${ink.growth}" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"></path>
+    <circle cx="${x(t1).toFixed(1)}" cy="${y(last.value * k).toFixed(1)}" r="3.5" fill="${ink.growth}"></circle>
+    <line id="port-guide" visibility="hidden" stroke="${ink.accent}" stroke-width="1" y1="${padT}" y2="${height - padB}"></line>
+    <circle id="port-dot" visibility="hidden" r="4.5" fill="${ink.growth}" stroke="${ink.accent}" stroke-width="1.5"></circle>
+  </svg>`;
+  portChartModel = { series, padL, plotW, t0, t1, width, height, padT, y, k, currency };
+}
+
+function hidePortTip() {
+  const tip = $("port-tip");
+  if (tip) tip.hidden = true;
+  const guide = document.querySelector("#port-guide");
+  if (guide) guide.setAttribute("visibility", "hidden");
+  const dot = document.querySelector("#port-dot");
+  if (dot) dot.setAttribute("visibility", "hidden");
+}
+
+function onPortMove(event) {
+  const tip = $("port-tip");
+  const model = portChartModel;
+  const svg = event.currentTarget.querySelector("svg");
+  const pointer = chartPointer(event);
+  if (!svg || !model || pointer.clientX == null) {
+    tip.hidden = true;
+    return;
+  }
+  const rect = svg.getBoundingClientRect();
+  const viewX = ((pointer.clientX - rect.left) / rect.width) * model.width;
+  const target = model.t0 + ((viewX - model.padL) / model.plotW) * (model.t1 - model.t0);
+  let lo = 0, hi = model.series.length - 1;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if (model.series[mid].t <= target) lo = mid;
+    else hi = mid;
+  }
+  const index = Math.abs(model.series[lo].t - target) <= Math.abs(model.series[hi].t - target) ? lo : hi;
+  const point = model.series[index];
+  const px = model.padL + ((point.t - model.t0) / (model.t1 - model.t0)) * model.plotW;
+  const guide = svg.querySelector("#port-guide");
+  const dot = svg.querySelector("#port-dot");
+  guide.setAttribute("x1", px.toFixed(1));
+  guide.setAttribute("x2", px.toFixed(1));
+  guide.setAttribute("visibility", "visible");
+  dot.setAttribute("cx", px.toFixed(1));
+  dot.setAttribute("cy", model.y(point.value * model.k).toFixed(1));
+  dot.setAttribute("visibility", "visible");
+  const gain = point.value - point.cost;
+  const pct = point.cost > 1e-9 ? (gain / point.cost) * 100 : null;
+  tip.hidden = false;
+  tip.innerHTML = `<strong>${esc(chartWhen(point.t))}</strong><span>Value ${esc(portMoney(point.value, model.currency))}</span><span>Cost ${esc(portMoney(point.cost, model.currency))}</span><span class="${tone(gain)}">Profit ${esc(portSigned(gain, model.currency))}${pct == null ? "" : ` (${esc(signedPct(pct))})`}</span>`;
+  const wrap = event.currentTarget.parentElement.getBoundingClientRect();
+  let left = pointer.clientX - wrap.left + 14;
+  const top = pointer.clientY - wrap.top - 36;
+  if (left + tip.offsetWidth > wrap.width) left = Math.max(8, left - tip.offsetWidth - 28);
+  tip.style.left = `${left}px`;
+  tip.style.top = `${Math.max(4, top)}px`;
+}
+
+// ---- rendering ----
+
+function renderPortCurrencies(unsorted, active) {
+  const list = [...unsorted].sort(); // alphabetical, so the tabs stay put when prices move
+  const box = $("port-currencies");
+  const key = `${list.join("|")}>${active}`;
+  if (box.dataset.key === key) return;
+  box.dataset.key = key;
+  box.hidden = list.length < 2;
+  box.innerHTML = list.map((code) => `<button type="button" class="switch-btn${code === active ? " on" : ""}" data-pcur="${esc(code)}" aria-pressed="${code === active ? "true" : "false"}">${esc(code)}</button>`).join("");
+}
+
+function renderPortSummary(total, currency) {
+  const card = (label, value, note, cls) => `<div class="metric"><span>${label}</span><strong class="${cls || ""}">${esc(value)}</strong><em class="${cls || ""}">${esc(note)}</em></div>`;
+  const shown = shownCurrency(currency);
+  const trading = portTrading(currency);
+  const box = $("port-summary");
+  if (trading.count) {
+    box.dataset.cards = "6";
+    box.innerHTML = [
+      card("Net Worth", portMoney(total.value + trading.balance, currency), `${shown} · investments + trading`),
+      card("Investments", portMoney(total.value, currency), `${total.count} holding${total.count === 1 ? "" : "s"}`),
+      card("Trading balance", portMoney(trading.balance, currency), `${trading.count} account${trading.count === 1 ? "" : "s"} · equity ${portMoney(trading.equity, currency)}`),
+      card("Unrealized profit", portSigned(total.unrealized, currency), total.unrealized_pct == null ? "On open holdings" : signedPct(total.unrealized_pct), tone(total.unrealized)),
+      card("Realized profit", portSigned(total.realized, currency), "From completed sales", tone(total.realized)),
+      card("Cost", portMoney(total.cost, currency), "Paid, fees included"),
+    ].join("");
+    return;
+  }
+  box.dataset.cards = "4";
+  box.innerHTML = [
+    card("Value", portMoney(total.value, currency), `${shown} · ${total.count} holding${total.count === 1 ? "" : "s"}`),
+    card("Cost", portMoney(total.cost, currency), "Paid, fees included"),
+    card("Unrealized profit", portSigned(total.unrealized, currency), total.unrealized_pct == null ? "On open holdings" : signedPct(total.unrealized_pct), tone(total.unrealized)),
+    card("Realized profit", portSigned(total.realized, currency), "From completed sales", tone(total.realized)),
+  ].join("");
+}
+
+function renderPortPriceNote(positions) {
+  const note = $("port-price-note");
+  if (!positions.length) {
+    note.textContent = "No open holdings.";
+    return;
+  }
+  const auto = positions.filter((item) => portSetting(item.symbol).mode === "auto");
+  const manual = positions.filter((item) => portSetting(item.symbol).mode !== "auto");
+  const lines = [];
+  if (auto.length) {
+    lines.push("Prices update when you open this page.");
+  }
+  for (const item of auto) {
+    const setting = portSetting(item.symbol);
+    if (setting.ok === false) {
+      lines.push(`<span class="port-warn"><b>${esc(item.symbol)}</b> not updated: ${esc(setting.error)}. Showing the price from ${esc(portAge(item.price_time))}.</span>`);
+    }
+  }
+  if (manual.length) {
+    const oldest = manual.reduce((a, b) => (a.price_time <= b.price_time ? a : b));
+    const names = manual.map((item) => item.symbol).join(", ");
+    const age = Date.now() / 1000 - oldest.price_time > PORT_STALE_SECONDS ? ` Last set ${portAge(oldest.price_time)}.` : "";
+    lines.push(`${esc(names)}: manual price.${esc(age)}`);
+  }
+  note.innerHTML = lines.map((line) => (line.startsWith("<span") ? line : `<span>${line}</span>`)).join("");
+}
+
+function portHint(currency, auto) {
+  return `Per unit in ${currency}. ${auto ? "Updates automatically." : "Stays as typed."}`;
+}
+
+function portRow(item) {
+  const cur = item.currency;
+  const editing = portPriceEdit === item.symbol;
+  const setting = portSetting(item.symbol);
+  const failing = setting.mode === "auto" && setting.ok === false;
+  const stale = failing || Date.now() / 1000 - item.price_time > PORT_STALE_SECONDS;
+  const source = item.price_source === "auto" ? PORT_FEEDS[item.price_from] || "online" : item.price_source === "manual" ? "entered" : "last trade";
+  const warning = failing ? `\u26A0\uFE0E ` : "";
+  const reason = failing ? `Could not update: ${setting.error}. ` : "";
+  const tags = [PORT_KINDS[item.kind] || item.kind, ...item.platforms].filter(Boolean).map((tag) => `<i>${esc(tag)}</i>`).join("");
+  const share = Math.max(0, Math.min(100, item.allocation_pct || 0));
+  const priceCell = editing
+    ? `<form class="p-price-form" data-symbol="${esc(item.symbol)}">
+        <div class="p-price-line"><input type="number" name="price" step="any" inputmode="decimal" min="0" value="${esc(String(item.price))}" aria-label="New price of ${esc(item.symbol)} in ${esc(cur)}" /><button type="submit">Save</button><button type="button" class="ghost" data-pa="cancel-price" aria-label="Cancel">×</button></div>
+        <label class="p-auto"><input type="checkbox" name="auto"${setting.mode === "auto" ? " checked" : ""} /><span>Auto-update</span></label>
+        <label class="p-ticker"><span>Ticker</span><input type="text" name="ticker" maxlength="24" value="${esc(setting.ticker)}" placeholder="${esc(item.symbol)}" autocapitalize="characters" autocomplete="off" autocorrect="off" spellcheck="false" aria-label="Ticker to look up for ${esc(item.symbol)}" /></label>
+      </form><small class="p-hint" data-cur="${esc(cur)}">${esc(portHint(cur, setting.mode === "auto"))}</small>`
+    : `<b>${esc(portUnit(item.price, cur))}</b><small data-stale="${stale ? "1" : "0"}" title="${esc(`${reason}${chartWhen(item.price_time)}`)}">${warning}${esc(source)} · ${esc(portAge(item.price_time))}</small>`;
+  return `<div class="port-row" role="listitem" data-symbol="${esc(item.symbol)}" data-editing="${editing ? "1" : "0"}">
+    <div class="p-sym"><b>${esc(item.symbol)}</b>${item.name ? `<span class="p-name">${esc(item.name)}</span>` : ""}<span class="p-tags">${tags}</span></div>
+    <div class="p-qty" data-label="Quantity">${esc(portQty(item.quantity))}</div>
+    <div class="p-avg" data-label="Avg cost">${esc(portPrivateUnit(item.avg_cost, cur))}</div>
+    <div class="p-price" data-label="Price">${priceCell}</div>
+    <div class="p-value" data-label="Value"><b>${esc(portMoney(item.value, cur))}</b><small>${esc(shownCurrency(cur))}</small></div>
+    <div class="p-pl" data-label="Profit / loss"><b class="${tone(item.unrealized)}">${esc(portSigned(item.unrealized, cur))}</b><small class="${tone(item.unrealized)}">${esc(item.unrealized_pct == null ? "—" : signedPct(item.unrealized_pct))}</small></div>
+    <div class="p-share" data-label="Share"><span class="p-bar"><i style="width:${share.toFixed(1)}%"></i></span><small>${share.toFixed(1)}%</small></div>
+    <div class="p-act"><button type="button" class="ghost" data-pa="price">Price</button><button type="button" class="ghost" data-pa="buy">Buy</button><button type="button" class="ghost" data-pa="sell">Sell</button></div>
+  </div>`;
+}
+
+function renderPortPositions(positions) {
+  if (portPriceEdit && !positions.some((item) => item.symbol === portPriceEdit)) portPriceEdit = "";
+  const box = $("port-positions");
+  // A lookup can finish while a price is being typed: remember the fields, redraw, then put them back.
+  const open = box.querySelector(".p-price-form");
+  const draft = open && open.dataset.symbol === portPriceEdit
+    ? { symbol: portPriceEdit, price: open.elements.price.value, auto: open.elements.auto.checked, ticker: open.elements.ticker.value, focus: document.activeElement && open.contains(document.activeElement) ? document.activeElement.name : "" }
+    : null;
+  box.innerHTML = positions.length ? positions.map(portRow).join("") : `<p class="sub port-none">No open holdings in this currency.</p>`;
+  if (draft) {
+    const form = box.querySelector(".p-price-form");
+    if (form && form.dataset.symbol === draft.symbol) {
+      form.elements.price.value = draft.price;
+      form.elements.auto.checked = draft.auto;
+      form.elements.ticker.value = draft.ticker;
+      if (draft.focus && form.elements[draft.focus]) form.elements[draft.focus].focus();
+    }
+  }
+  if (portPriceEdit && portFocusPrice) {
+    const input = box.querySelector(".p-price-form input");
+    if (input) {
+      input.focus();
+      input.select();
+    }
+  }
+  portFocusPrice = false;
+}
+
+function renderPortClosed(closed) {
+  const box = $("port-closed-box");
+  box.hidden = closed.length === 0;
+  if (!closed.length) return;
+  $("port-closed-title").textContent = `Closed positions (${closed.length})`;
+  $("port-closed").innerHTML = closed.map((item) => `<div class="port-closed-row"><b>${esc(item.symbol)}</b><span class="p-name">${esc(item.name)}</span><span class="p-dates">${esc(portDate(item.first_time))} → ${esc(portDate(item.closed_time))}</span><b class="${tone(item.realized)}">${esc(portSigned(item.realized, item.currency))}</b></div>`).join("");
+}
+
+function portTxRow(tx) {
+  const gross = tx.quantity * tx.price;
+  const total = tx.side === "buy" ? gross + tx.fee : gross - tx.fee;
+  const armed = portArm === tx.id;
+  return `<div class="port-tx-row" role="listitem" data-id="${tx.id}">
+    <div class="t-date" data-label="Date"><b>${esc(portDate(tx.time))}</b><small>${esc(portClock(tx.time))}</small></div>
+    <div class="t-side"><span class="side-pill" data-side="${tx.side}">${tx.side === "buy" ? "Buy" : "Sell"}</span></div>
+    <div class="t-sym" data-label="Holding"><b>${esc(tx.symbol)}</b>${tx.name ? `<small>${esc(tx.name)}</small>` : ""}</div>
+    <div class="t-qty" data-label="Quantity">${esc(portQty(tx.quantity))}</div>
+    <div class="t-price" data-label="Price">${esc(portPrivateUnit(tx.price, tx.currency))}</div>
+    <div class="t-fee" data-label="Fee">${tx.fee ? esc(portMoney(tx.fee, tx.currency)) : "—"}</div>
+    <div class="t-total" data-label="${tx.side === "buy" ? "Cost" : "Proceeds"}"><b>${esc(portMoney(total, tx.currency))}</b><small>${esc(shownCurrency(tx.currency))}</small></div>
+    <div class="t-plat" data-label="Platform">${esc(tx.platform || "—")}${tx.note ? `<small title="${esc(tx.note)}">${esc(tx.note)}</small>` : ""}</div>
+    <div class="t-act"><button type="button" class="ghost" data-ta="edit">Edit</button><button type="button" class="ghost${armed ? " armed" : ""}" data-ta="delete">${armed ? "Sure?" : "Delete"}</button></div>
+  </div>`;
+}
+
+function renderPortTx() {
+  const filter = $("port-filter");
+  const symbols = portSymbols();
+  const key = symbols.join("|");
+  if (filter.dataset.key !== key) {
+    filter.dataset.key = key;
+    filter.innerHTML = `<option value="">All holdings</option>${symbols.map((symbol) => `<option value="${esc(symbol)}">${esc(symbol)}</option>`).join("")}`;
+  }
+  if (portFilter && !symbols.includes(portFilter)) portFilter = "";
+  filter.value = portFilter;
+  $("port-tx").innerHTML = port.transactions.filter((tx) => !portFilter || tx.symbol === portFilter).map(portTxRow).join("");
+}
+
+function fillPortLists() {
+  const symbols = portSymbols();
+  const platforms = [...new Set(port.transactions.map((tx) => tx.platform).filter(Boolean))].sort();
+  const key = `${symbols.join("|")}#${platforms.join("|")}`;
+  const box = $("port-symbols");
+  if (box.dataset.key === key) return;
+  box.dataset.key = key;
+  box.innerHTML = symbols.map((symbol) => `<option value="${esc(symbol)}"></option>`).join("");
+  $("port-platforms").innerHTML = platforms.map((name) => `<option value="${esc(name)}"></option>`).join("");
+}
+
+function renderPortfolio() {
+  const page = $("page-portfolio");
+  if (!page || page.hidden) return;
+  const ready = portStatus === "ready" && port;
+  let problem = "";
+  if (!ready) {
+    if (portStatus === "missing") problem = "Your journal server does not have the investments feature yet. Close it and start it again (run.bat), then reload this page.";
+    else if (portStatus === "failed") problem = "Could not load your investments. The journal server is not responding.";
+    else problem = "Loading your investments…";
+  }
+  const problemBox = $("port-problem");
+  problemBox.textContent = problem;
+  problemBox.hidden = !problem;
+  $("port-open").disabled = !ready;
+  renderPortLive();
+  if (!ready) {
+    $("port-body").hidden = true;
+    $("port-empty").hidden = true;
+    $("port-form").hidden = true;
+    return;
+  }
+  const has = port.transactions.length > 0;
+  $("port-empty").hidden = has;
+  $("port-body").hidden = !has;
+  fillPortLists();
+  if (!has) {
+    renderPortCurrencies([], "");
+    return;
+  }
+  const totals = port.portfolio.totals;
+  const currency = portActiveCurrency();
+  const total = totals.find((item) => item.currency === currency) || portEmptyTotal(currency);
+  const positions = port.portfolio.positions.filter((item) => item.currency === currency);
+  renderPortCurrencies(portCurrencyList(), currency);
+  renderPortSummary(total, currency);
+  renderPortAccounts(currency);
+  portTradingStamp = "";
+  renderPortPriceNote(positions);
+  drawPortChart();
+  renderPortPositions(positions);
+  renderPortClosed(port.portfolio.closed.filter((item) => item.currency === currency));
+  renderPortTx();
+}
+
+// ---- the add / edit form ----
+
+function setPortSide(side) {
+  portSide = side === "sell" ? "sell" : "buy";
+  document.querySelectorAll("#port-side button").forEach((button) => {
+    const on = button.dataset.side === portSide;
+    button.classList.toggle("on", on);
+    button.setAttribute("aria-pressed", on ? "true" : "false");
+  });
+  $("port-form").dataset.side = portSide;
+  const editing = portForm && portForm.id != null;
+  $("port-form-title").textContent = editing ? "Edit transaction" : portSide === "sell" ? "Record a sale" : "Record a purchase";
+  $("port-save").textContent = editing ? "Save changes" : portSide === "sell" ? "Save sale" : "Save purchase";
+  syncPortHold();
+  updatePortTotal();
+}
+
+function updatePortTotal() {
+  const quantity = parseFloat($("port-qty").value);
+  const price = parseFloat($("port-price").value);
+  const fee = parseFloat($("port-fee").value) || 0;
+  const code = ($("port-cur-in").value.trim() || "USD").toUpperCase();
+  const box = $("port-total");
+  if (!(quantity > 0) || !(price >= 0)) {
+    box.textContent = "";
+    return;
+  }
+  const total = portSide === "buy" ? quantity * price + fee : quantity * price - fee;
+  const text = total.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: Math.abs(total) < 1 ? 6 : 2 });
+  box.textContent = `${portSide === "buy" ? "Total cost" : "You receive"}: ${text} ${code}`;
+}
+
+function syncPortHold() {
+  const box = $("port-hold");
+  const symbol = $("port-symbol").value.trim().toUpperCase();
+  const editing = portForm && portForm.id != null;
+  if (portSide !== "sell" || !symbol || editing) {
+    box.textContent = "";
+    return;
+  }
+  const position = portPosition(symbol);
+  box.innerHTML = position
+    ? `You hold ${esc(portQty(position.quantity))} ${esc(symbol)} <button type="button" class="link-btn" data-pa="sell-all">Sell all</button>`
+    : `You do not hold any ${esc(symbol)}.`;
+}
+
+// A symbol keeps one currency for good, so once it has a transaction the field is locked to it.
+function lockPortCurrency() {
+  const symbol = $("port-symbol").value.trim().toUpperCase();
+  const own = portForm ? portForm.id : null;
+  const others = port ? port.transactions.filter((tx) => tx.symbol === symbol && tx.id !== own) : [];
+  const input = $("port-cur-in");
+  if (others.length) {
+    input.value = others[0].currency;
+    input.readOnly = true;
+    input.title = `${symbol} is tracked in ${others[0].currency}`;
+  } else {
+    input.readOnly = false;
+    input.title = "";
+  }
+}
+
+function openPortForm(preset = {}) {
+  if (!port) return;
+  const editing = preset.id != null;
+  const known = preset.symbol ? portLatest(preset.symbol) : null;
+  const newest = port.transactions[0];
+  portForm = { id: editing ? preset.id : null };
+  $("port-symbol").value = preset.symbol || "";
+  $("port-name").value = preset.name != null ? preset.name : known ? known.name : "";
+  $("port-kind").value = preset.kind || (known ? known.kind : "stock");
+  $("port-platform").value = preset.platform != null ? preset.platform : known ? known.platform : newest ? newest.platform : "";
+  $("port-time").value = portLocal(preset.time || Date.now() / 1000);
+  $("port-qty").value = preset.quantity != null ? String(preset.quantity) : "";
+  $("port-price").value = preset.price != null ? String(preset.price) : "";
+  $("port-fee").value = preset.fee ? String(preset.fee) : "";
+  $("port-cur-in").value = preset.currency || (known ? known.currency : portActiveCurrency() || "USD");
+  $("port-note-in").value = preset.note || "";
+  $("port-error").textContent = "";
+  lockPortCurrency();
+  setPortSide(preset.side || "buy");
+  $("port-form").hidden = false;
+  $("port-open").setAttribute("aria-expanded", "true");
+  $("port-open").textContent = "Close form";
+  $("port-form").scrollIntoView({ block: "nearest", behavior: "smooth" });
+  const first = [$("port-symbol"), $("port-qty"), $("port-price")].find((input) => !input.value) || $("port-qty");
+  first.focus({ preventScroll: true });
+}
+
+function closePortForm() {
+  portForm = null;
+  $("port-form").hidden = true;
+  $("port-error").textContent = "";
+  $("port-open").setAttribute("aria-expanded", "false");
+  $("port-open").textContent = "+ Add transaction";
+}
+
+async function savePortForm() {
+  const error = (text) => { $("port-error").textContent = text; };
+  const symbol = $("port-symbol").value.trim().toUpperCase();
+  const quantity = parseFloat($("port-qty").value);
+  const price = parseFloat($("port-price").value);
+  const feeText = $("port-fee").value.trim();
+  const fee = feeText === "" ? 0 : parseFloat(feeText);
+  const time = Math.floor(new Date($("port-time").value).getTime() / 1000);
+  if (!symbol) return error("Enter the symbol, for example AAPL or BTC.");
+  if (!/^[A-Za-z0-9._\-]{1,24}$/.test(symbol)) return error("The symbol can use letters, numbers, dots, dashes and underscores, with no spaces.");
+  if (!(quantity > 0)) return error("Enter how many you bought or sold (more than 0).");
+  if (!(price >= 0)) return error("Enter the price per unit.");
+  if (!(fee >= 0)) return error("The fee cannot be negative.");
+  if (!Number.isFinite(time)) return error("Choose the date and time of the trade.");
+  if (time > Date.now() / 1000 + 86400) return error("That date is in the future.");
+  const body = {
+    symbol,
+    name: $("port-name").value.trim(),
+    kind: $("port-kind").value,
+    platform: $("port-platform").value.trim(),
+    side: portSide,
+    quantity,
+    price,
+    fee,
+    currency: ($("port-cur-in").value.trim() || "USD").toUpperCase(),
+    time,
+    note: $("port-note-in").value.trim(),
+  };
+  const editing = portForm && portForm.id != null;
+  const save = $("port-save");
+  save.disabled = true;
+  error("");
+  try {
+    port = await portSend(editing ? "PUT" : "POST", editing ? `/api/investments/transactions/${portForm.id}` : "/api/investments/transactions", body);
+    portStatus = "ready";
+    portCurrency = body.currency;
+    try { localStorage.setItem("journal-port-currency", portCurrency); } catch (failure) {}
+    closePortForm();
+    portFlash(editing ? `Saved your changes to ${symbol}.` : portSide === "sell" ? `Recorded the sale of ${symbol}.` : `Recorded the purchase of ${symbol}.`, false);
+    renderPortfolio();
+    refreshPortPrices(true); // a new or changed holding gets its price straight away
+  } catch (failure) {
+    error(failure.message);
+  } finally {
+    save.disabled = false;
+  }
+}
+
+async function savePortPrice(form) {
+  const symbol = form.dataset.symbol;
+  const item = portPosition(symbol);
+  const price = parseFloat(form.elements.price.value);
+  if (!(price > 0)) return portFlash("Enter a price above 0.", true);
+  const setting = portSetting(symbol);
+  const mode = form.elements.auto.checked ? "auto" : "manual";
+  const ticker = form.elements.ticker.value.trim().toUpperCase();
+  const settingsChanged = mode !== setting.mode || ticker !== setting.ticker;
+  const priceChanged = !item || price !== Number(item.price);
+  let lookup = false;
+  try {
+    if (settingsChanged) port = await portSend("PUT", "/api/investments/source", { symbol, mode, ticker });
+    if (priceChanged) port = await portSend("PUT", "/api/investments/price", { symbol, price });
+    portPriceEdit = "";
+    if (priceChanged) portFlash(`Updated the price of ${symbol}.`, false);
+    else if (settingsChanged) portFlash(mode === "auto" ? `${symbol} will be priced from the internet.` : `${symbol} now keeps the price you type.`, false);
+    lookup = mode === "auto" && settingsChanged && !priceChanged;
+  } catch (failure) {
+    portFlash(failure.message, true);
+  }
+  renderPortfolio();
+  if (lookup) refreshPortPrices(true);
+}
+
+async function deletePortTx(id) {
+  clearTimeout(portArmTimer);
+  portArm = 0;
+  try {
+    port = await portSend("DELETE", `/api/investments/transactions/${id}`);
+    portFlash("Deleted the transaction.", false);
+  } catch (failure) {
+    portFlash(failure.message, true);
+  }
+  renderPortfolio();
+}
+
+function bindPortfolio() {
+  $("port-open").addEventListener("click", () => {
+    if (portForm) closePortForm();
+    else openPortForm({});
+  });
+  $("port-cancel").addEventListener("click", closePortForm);
+  $("port-refresh").addEventListener("click", () => refreshPortPrices(true));
+  $("port-side").addEventListener("click", (event) => {
+    const button = event.target.closest("button[data-side]");
+    if (button) setPortSide(button.dataset.side);
+  });
+  $("port-form").addEventListener("input", (event) => {
+    updatePortTotal();
+    if (event.target.id === "port-symbol") syncPortHold();
+  });
+  $("port-symbol").addEventListener("change", () => {
+    const symbol = $("port-symbol").value.trim().toUpperCase();
+    $("port-symbol").value = symbol;
+    const known = portLatest(symbol);
+    if (known && !(portForm && portForm.id != null)) {
+      if (!$("port-name").value) $("port-name").value = known.name;
+      $("port-kind").value = known.kind;
+      if (!$("port-platform").value) $("port-platform").value = known.platform;
+    }
+    lockPortCurrency();
+    syncPortHold();
+    updatePortTotal();
+  });
+  $("port-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    savePortForm();
+  });
+  $("port-form").addEventListener("keydown", (event) => {
+    if (event.key === "Escape") closePortForm();
+  });
+  $("port-hold").addEventListener("click", (event) => {
+    if (!event.target.closest("[data-pa='sell-all']")) return;
+    const position = portPosition($("port-symbol").value.trim().toUpperCase());
+    if (!position) return;
+    $("port-qty").value = portPlain(position.quantity);
+    updatePortTotal();
+    $("port-price").focus();
+  });
+  $("port-currencies").addEventListener("click", (event) => {
+    const button = event.target.closest("button[data-pcur]");
+    if (!button) return;
+    portCurrency = button.dataset.pcur;
+    try { localStorage.setItem("journal-port-currency", portCurrency); } catch (error) {}
+    renderPortfolio();
+  });
+  $("port-positions").addEventListener("click", (event) => {
+    const button = event.target.closest("[data-pa]");
+    const row = event.target.closest(".port-row");
+    if (!button || !row) return;
+    const symbol = row.dataset.symbol;
+    const action = button.dataset.pa;
+    if (action === "price") {
+      portPriceEdit = symbol;
+      portFocusPrice = true;
+      renderPortfolio();
+    } else if (action === "cancel-price") {
+      portPriceEdit = "";
+      renderPortfolio();
+    } else if (action === "buy" || action === "sell") {
+      openPortForm({ symbol, side: action });
+    }
+  });
+  $("port-positions").addEventListener("change", (event) => {
+    const box = event.target.closest(".p-auto");
+    const form = event.target.closest(".p-price-form");
+    if (!box || !form) return;
+    const hint = form.parentElement.querySelector(".p-hint");
+    if (hint) hint.textContent = portHint(hint.dataset.cur, form.elements.auto.checked);
+  });
+  $("port-positions").addEventListener("submit", (event) => {
+    const form = event.target.closest(".p-price-form");
+    if (!form) return;
+    event.preventDefault();
+    savePortPrice(form);
+  });
+  $("port-tx").addEventListener("click", (event) => {
+    const button = event.target.closest("[data-ta]");
+    const row = event.target.closest(".port-tx-row");
+    if (!button || !row || !port) return;
+    const id = Number(row.dataset.id);
+    const tx = port.transactions.find((item) => item.id === id);
+    if (!tx) return;
+    if (button.dataset.ta === "edit") {
+      openPortForm({ ...tx });
+    } else if (portArm === id) {
+      deletePortTx(id);
+    } else {
+      portArm = id;
+      clearTimeout(portArmTimer);
+      portArmTimer = setTimeout(() => { portArm = 0; renderPortTx(); }, 4000);
+      renderPortTx();
+    }
+  });
+  $("port-filter").addEventListener("change", (event) => {
+    portFilter = event.target.value;
+    renderPortTx();
+  });
+  const chart = $("port-chart");
+  chart.addEventListener("mousemove", onPortMove);
+  chart.addEventListener("mouseleave", hidePortTip);
+  chart.addEventListener("touchstart", onPortMove, { passive: true });
+  chart.addEventListener("touchmove", onPortMove, { passive: true });
+  let resizeTimer = 0;
+  window.addEventListener("resize", () => {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => {
+      if (!$("page-portfolio").hidden) drawPortChart();
+    }, 150);
+  });
+}
+
 function bind() {
   syncAppearance();
   syncPrivacyControls();
@@ -2264,7 +3446,18 @@ function bind() {
     if (location.hash !== "#log") location.hash = "log";
     else showPage("log");
   });
+  $("page-insights").addEventListener("click", (event) => {
+    const button = event.target.closest("[data-ins-trade]");
+    if (!button) return;
+    const trade = accountTrades().find((item) => item.key === button.dataset.insTrade);
+    if (!trade) return;
+    filters.day = dayKey(trade.close_time);
+    renderDashboard();
+    selectTrade(trade.key);
+    location.hash = "log";
+  });
   bindWatchlist();
+  bindPortfolio();
   window.addEventListener("hashchange", () => showPage(pageName()));
   // A fresh open of the app always starts on Overview, even if the browser restored
   // an old #settings link. Reloading the same tab keeps the page you were on.
@@ -2312,3 +3505,4 @@ refresh();
 renderSessionClocks();
 setInterval(renderSessionClocks, 1000);
 setInterval(refresh, 3000);
+setInterval(renderServerLive, 5000);

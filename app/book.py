@@ -25,7 +25,7 @@ REASONS = {
 CASH_TYPES = {2, 3, 4, 5, 6, 12, 15, 16, 17}
 
 
-def build_state(terminals: list[dict], snapshots: dict[str, dict], notes: dict[str, dict], now: float) -> dict:
+def build_state(terminals: list[dict], snapshots: dict[str, dict], notes: dict[str, dict], now: float, archive=None) -> dict:
     terminal_rows = []
     by_account: dict[tuple, dict] = {}
 
@@ -67,6 +67,10 @@ def build_state(terminals: list[dict], snapshots: dict[str, dict], notes: dict[s
         else:
             current["terminals"] = labels
 
+    if archive is not None:
+        # Saved copies keep closed terminals' accounts and history on screen (marked live: False).
+        by_account = archive.sync(by_account)
+
     accounts = []
     trades = []
     for (login, server), bundle in sorted(by_account.items(), key=lambda item: item[0]):
@@ -93,6 +97,8 @@ def build_state(terminals: list[dict], snapshots: dict[str, dict], notes: dict[s
                 "leverage": account.get("leverage"),
                 "terminals": bundle["terminals"],
                 "cashflows": cashflows,
+                "live": bundle.get("live", True),
+                "seen_at": bundle.get("updated_at"),
             }
         )
 

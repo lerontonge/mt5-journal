@@ -15,10 +15,14 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, field_validator
 
+from app.archive import Archive
 from app.book import build_state
 from app.discovery import discover
+from app.investments import InvestStore, install_error_handler, make_router as make_invest_router
 from app.store import JournalStore
 from app.watchlist import WatchlistStore
+from app import weekend
+from app.settings import SettingsStore
 
 ROOT = Path(__file__).resolve().parent.parent
 STATIC = Path(__file__).resolve().parent / "static"
@@ -33,6 +37,9 @@ log = logging.getLogger("journal")
 
 app = FastAPI(title="Trading Journal")
 store = JournalStore(DATA / "journal.sqlite")
+invest = InvestStore(DATA / "journal.sqlite")
+install_error_handler(app)
+app.include_router(make_invest_router(invest))
 watchlist = WatchlistStore(WATCHLIST_PATH)
 _last_watch_touch = 0.0
 supervisor = None
@@ -159,6 +166,7 @@ def startup() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     supervisor = Supervisor()
     supervisor.start()
+    weekend.start(ROOT)  # closes MetaTrader for the weekend and reopens it after (mt5-weekend.ps1)
 
 
 @app.on_event("shutdown")
@@ -167,9 +175,64 @@ def shutdown() -> None:
         supervisor.stop()
 
 
+KNOWN_TERMINALS = DATA / "known-terminals.json"
+STARTED_AT = time.time()
+archive = Archive(DATA / "archive")  # accounts and trade history, kept while terminals are closed
+settings_store = SettingsStore(DATA / "settings.json")
+
+
+class SettingsIn(BaseModel):
+    values: dict[str, str | None]
+
+
+@app.get("/api/settings")
+def get_settings() -> dict:
+    return settings_store.get()
+
+
+@app.put("/api/settings")
+def put_settings(body: SettingsIn) -> dict:
+    try:
+        return settings_store.update(body.values)
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error))
+
+
+
+def _known_terminals(terminals: list[dict]) -> dict[str, str]:
+    """Terminal path -> account number, for every terminal ever seen logged in (kept on disk).
+
+    Lets the page warn "MetaTrader offline: <account>" while the market is open, even though an offline
+    terminal no longer reports its account.
+    """
+    try:
+        known = json.loads(KNOWN_TERMINALS.read_text(encoding="utf-8"))
+        if not isinstance(known, dict):
+            known = {}
+    except (OSError, ValueError):
+        known = {}
+    changed = False
+    for terminal in terminals:
+        account = terminal.get("account") or {}
+        login = account.get("login")
+        if terminal.get("connected") and login and known.get(terminal.get("path")) != str(login):
+            known[terminal.get("path")] = str(login)
+            changed = True
+    if changed:
+        try:
+            KNOWN_TERMINALS.parent.mkdir(parents=True, exist_ok=True)
+            KNOWN_TERMINALS.write_text(json.dumps(known, indent=1), encoding="utf-8")
+        except OSError:
+            pass
+    return known
+
+
 @app.get("/api/state")
 def state() -> dict:
-    return build_state(discover(), _snapshots(), store.all_notes(), time.time())
+    result = build_state(discover(), _snapshots(), store.all_notes(), time.time(), archive)
+    result["known_terminals"] = _known_terminals(result.get("terminals") or [])
+    result["server"] = {"started_at": STARTED_AT, "pid": os.getpid()}
+    return result
 
 
 def _touch_watch() -> None:
