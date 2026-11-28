@@ -1,38 +1,134 @@
 # Trading Journal
 
-A local journal for every MetaTrader 5 terminal on this computer. It reads accounts, open positions, and the last five years of deals from each running terminal, then keeps your notes, tags, and ratings in a SQLite file.
+A private trading journal for the MetaTrader 5 terminals on your Windows PC. It reads your accounts, positions and full deal history straight from the terminals, adds your own notes, tags and ratings, and shows everything as a fast web page you can open on the PC or your phone. It also tracks investments made outside MetaTrader (shares, ETFs, crypto) next to your trading balance.
 
-The dashboard shows a month calendar of each day's closed profit, a daily bar chart, a cumulative line, and symbol results. Click a day to list that day's trades.
+Nothing leaves your computer except the price lookups for your investments. Passwords are never stored: each terminal just needs to be installed and logged in.
 
-Review has Day, Last week, Last month, 90 days, Past year, and a custom from–to range. Each view shows a growth and drawdown chart plus the gain, drawdown, profit factor, and trade statistics used by Myfxbook. Moving the cursor over the chart shows that point’s date and time. Gain leaves deposits out.
+## Features
 
-Terminals logged into the same account are one account. The switch at the top chooses All accounts or a single login, and the stats, calendar, and trade list follow that choice.
+### Overview
+- Account cards for balance, equity, floating P/L and closed profit, with a switch for All accounts or a single account number.
+- **Server status** pill: online, slow or offline, the Journal's uptime, and how many terminals are live.
+- Month **calendar** of daily closed profit, with today outlined. Click a day to list its trades.
+- Daily profit bars, a cumulative profit line, and results by symbol.
+- **Review** for a day, last week, last month, 90 days, past year or any custom range: growth and drawdown chart, gain (deposits excluded), drawdown, profit factor and Myfxbook-style trade statistics.
+- **Market sessions:** Asia (Tokyo), London and New York, plus Gold, NASDAQ and the S&P 500, open or closed now and shown in your timezone.
+- USD / XCD switch (fixed 2.70 XCD = 1 USD) and an eye button that hides amounts.
 
-The page is served only on this machine at http://127.0.0.1:8765. Passwords are never stored. Each terminal must already be open and logged in.
+### Trades
+- Every round-trip trade, filterable by date range and status (open or closed), with entry, exit, size, costs and net result.
+- Notes, tags and a 1–5 rating for each trade, saved in `data/journal.sqlite`.
 
-Two terminals logged into the same account are both shown as connections. Their trades and balances are counted once.
+### Watchlist
+- Live prices from your terminals for the symbols you trade plus any you add, with change, spread and day range. The refresh rate is adjustable.
+- Tap a symbol to see your trades in it.
 
-## Display
+### Portfolio
+- Record buys and sells of anything bought outside MetaTrader (shares, ETFs, funds, crypto) on any platform. Positions use the average-cost method, including fees.
+- Prices are looked up online **only when you open the page** or press *Refresh prices*, never on a timer:
+  - Stocks, ETFs and funds: Yahoo Finance, then Nasdaq.
+  - Crypto: Binance, then Coinbase, then Yahoo Finance.
+  - A price must be in the holding's currency to be used. If every source fails, the last price is kept and the page says why.
+- Each holding can be set to a manual price, or looked up under a different ticker (for example, a holding named ANTHROPIC priced as `ANT`).
+- **Net Worth** = investments + MetaTrader trading balance. Also shown: unrealized and realized profit, cost, a value-over-time chart, per-currency tabs and a list of all transactions.
 
-Themes are Dracula, Desk, Nord, Aurora, and AMOLED Black (near-black, dark only). The font is Inter, bundled in `app/static/fonts`, so nothing loads from the internet.
+### Insights
+- Profit by weekday, trading session and time of day.
+- Long vs short, overall and per symbol.
+- **Hold time:** winners vs losers, and results by holding period.
+- **Streaks:** longest win and loss runs, and how the trade right after a loss performs.
+- Results by **lot size** and by **trades per day**.
+- **Edge by symbol:** win rate, average win and loss, expectancy, profit factor.
+- **Costs:** commission and swap as a share of gross profit.
+- **Best and worst trades:** click one to open it in the trade log.
+- A short warning appears when a pattern stands out, such as holding losers much longer than winners.
 
-The eye button at the top of each page hides that page's amounts. Settings has a switch for each group: account balances, closed profit totals, calendar amounts, chart values, review statistics, trade amounts, and insights. Percentages stay visible.
+### Weekend pause for your bots
+- MetaTrader closes on **Friday 4:50 PM New York time** and reopens on **Sunday 6:05 PM New York time**. US daylight saving is handled automatically.
+- Only the terminals it closed are reopened, with their charts, bots and AutoTrading setting as you left them.
+- Open positions stay open at the broker over the weekend. Close them yourself first if you don't want to hold them.
+- If a terminal that was live before is offline while the market is open, the header turns red: *MetaTrader offline: 75099405*.
+- Activity is logged to `data/logs/mt5-weekend.log`.
 
-Gold, NASDAQ, and the S&P 500 are shown as 24/5 markets (Sunday 17:00 to Friday 17:00 New York time).
+### Data that stays
+- While a terminal is connected, each account's details and full deal history are saved to `data/archive/`.
+- When the terminals are closed (weekends, restarts), the Journal shows that saved copy and says when it was saved.
+- History only grows: older trades are kept even after MetaTrader stops reporting them.
 
-The wolf icon is used for the browser tab, bookmarks, Add to Home Screen, and installing the page as an app.
+### Settings
+- Themes: Dracula, Desk, Nord, Aurora and AMOLED Black, each with dark and light modes (AMOLED Black is dark only).
+- Fonts: Manrope, Plus Jakarta Sans, IBM Plex Sans, Space Grotesk, Sora, Inter or the system font. All are bundled, so nothing loads from the internet.
+- Per-group controls for hiding amounts. Percentages stay visible.
+- **Settings follow you across devices:** they are saved on the Journal server, so your PC, phone and any other browser share them. The selected account stays per device.
 
-## Run
+### Works on phones
+- Layouts for phone screens, an app icon, and *Add to Home Screen* or *Install app* support.
+
+## Installation
+
+You need:
+- Windows 10 or 11.
+- **MetaTrader 5**, installed and logged in to each account you want to track. Several terminals, and several terminals on the same account, are fine; an account's trades are counted once.
+- **Python 3.10 or newer, 64-bit**, from [python.org](https://www.python.org/downloads/). During setup, tick *Add Python to PATH*.
+
+Steps:
+
+1. Download this repository (*Code → Download ZIP*, then extract it), or clone it:
+   ```bat
+   git clone https://github.com/lerontonge/mt5-journal.git
+   ```
+2. Install the Python packages from inside the folder:
+   ```bat
+   cd mt5-journal
+   python -m pip install -r requirements.txt
+   ```
+3. Start the Journal with either of these:
+   - `run.bat`: a console window shows the log; closing the window stops the Journal.
+   - `run-hidden.vbs`: runs with no window.
+4. Open **http://127.0.0.1:8765** in your browser.
+
+The Journal finds every installed MetaTrader 5 terminal by itself. A terminal shows as live once it is open and logged in.
+
+### Start it with Windows (recommended)
+
+The weekend pause and the saved account copies only work while the Journal is running, so let it start when you sign in:
+
+1. Press **Win + R**, type `shell:startup` and press Enter.
+2. In the folder that opens, create a shortcut to `run-hidden.vbs`.
+
+### Restarting after an update
+
+Double-click `install-weekend-schedule.bat`. It stops the running Journal, starts it again hidden, and runs the first weekend check. Then press **Ctrl + F5** in the browser.
+
+Or stop it by hand: end the `python.exe` processes in Task Manager, then run `run-hidden.vbs`.
+
+### Using it from your phone
+
+The Journal only listens on this PC (`127.0.0.1`), so it isn't exposed to your network or the internet. To reach it from your phone, use a private tunnel such as [Tailscale Serve](https://tailscale.com/kb/1312/serve), which keeps it reachable only by your own devices.
+
+### Turning off the weekend pause
+
+Delete or rename `mt5-weekend.ps1`, then restart the Journal.
+
+## Files
+
+| Path | What it holds |
+|---|---|
+| `data/journal.sqlite` | Trade notes, tags and ratings; Portfolio transactions and prices |
+| `data/archive/` | Saved copy of each account and its deal history |
+| `data/settings.json` | Display settings shared by all your devices |
+| `data/watchlist.json` | Watchlist symbols |
+| `data/known-terminals.json` | Terminals seen logged in, used for the offline warning |
+| `data/logs/` | Terminal connection logs and the weekend log |
+| `mt5-weekend.ps1` | The weekend pause, run every 10 minutes by the Journal |
+
+`data/` is private and is not committed to git. Back it up to keep your notes and history.
+
+## Development
 
 ```bat
-run.bat
+python -m pip install pytest httpx
+python -m pytest tests
 ```
 
-Or:
-
-```bat
-python -m pip install -r requirements.txt
-python -m app.main
-```
-
-Notes live in `data/journal.sqlite`. Connection logs live in `data/logs`.
+The server is FastAPI (`app/main.py`). Each terminal is read by its own worker process (`app/worker.py`), and the page is plain HTML, CSS and JavaScript in `app/static`.
