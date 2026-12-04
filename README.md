@@ -55,11 +55,24 @@ Nothing leaves your computer except the price lookups for your investments. Pass
 - When the terminals are closed (weekends, restarts), the Journal shows that saved copy and says when it was saved.
 - History only grows: older trades are kept even after MetaTrader stops reporting them.
 
+### Users and PIN
+- The Journal opens to a **PIN screen**. The first time, you create your account (name and a 4–8 digit PIN); that account is the admin.
+- A greeting after signing in: *Good morning*, *Good afternoon* or *Good evening*, with your name.
+- **Several users:** the admin adds people in Settings and chooses which trading accounts each one sees, and whether they see the Portfolio. Each person has their own display settings.
+- **Auto-lock** after a chosen time without use (5 minutes to 4 hours, or never). Five wrong PINs in a row pause sign-in, for longer each time.
+
+### Notifications
+- A notification each time a **closed trade** changes your balance: the symbol, the result and your new total balance. Several trades closing together on one account arrive as one.
+- A **bell** at the top lists them, with an unread count. Tap one to open the trade.
+- **Pop-ups on this device** while the Journal is open (needs HTTPS on phones, such as Tailscale Serve).
+- **Phone push** through the free [ntfy](https://ntfy.sh) app, even when the Journal is closed. Settings gives you a private topic to subscribe to, and a test button.
+- **Telegram** messages from your own bot: create one with @BotFather, paste its token in Settings → Notifications, press Start in the bot, then Connect. The token stays on this PC.
+
 ### Settings
 - Themes: Dracula, Desk, Nord, Aurora and AMOLED Black, each with dark and light modes (AMOLED Black is dark only).
 - Fonts: Manrope, Plus Jakarta Sans, IBM Plex Sans, Space Grotesk, Sora, Inter or the system font. All are bundled, so nothing loads from the internet.
 - Per-group controls for hiding amounts. Percentages stay visible.
-- **Settings follow you across devices:** they are saved on the Journal server, so your PC, phone and any other browser share them. The selected account stays per device.
+- **Settings follow you across devices:** they are saved on the Journal server per user, so your PC, phone and any other browser share them. The selected account stays per device.
 
 ### Works on phones
 - Layouts for phone screens, an app icon, and *Add to Home Screen* or *Install app* support.
@@ -104,7 +117,12 @@ Or stop it by hand: end the `python.exe` processes in Task Manager, then run `ru
 
 ### Using it from your phone
 
-The Journal only listens on this PC (`127.0.0.1`), so it isn't exposed to your network or the internet. To reach it from your phone, use a private tunnel such as [Tailscale Serve](https://tailscale.com/kb/1312/serve), which keeps it reachable only by your own devices.
+The Journal listens on this PC (`127.0.0.1`), plus your NetBird address if NetBird is running, so it isn't exposed to your local network or the internet. It sets up both private tunnels by itself, and Settings → *Open on Other Devices* shows the links:
+
+- **Tailscale:** the Journal turns on [Tailscale Serve](https://tailscale.com/kb/1312/serve) for itself, giving `https://<this-pc>.<tailnet>.ts.net`. It leaves Tailscale Serve alone if this PC already uses it for something else. This link is HTTPS, so phone pop-up notifications and *Install app* work.
+- **NetBird:** the Journal also listens on this PC's NetBird address: `http://<this-pc>.<netbird domain>:8765`. Only your NetBird peers can reach it, and WireGuard encrypts the traffic. It is plain HTTP, so phone pop-ups and *Install app* need the Tailscale link (ntfy push works with either).
+
+Both are checked every minute, so they work even when a VPN connects after the Journal starts.
 
 ### Turning off the weekend pause
 
@@ -114,9 +132,10 @@ Delete or rename `mt5-weekend.ps1`, then restart the Journal.
 
 | Path | What it holds |
 |---|---|
-| `data/journal.sqlite` | Trade notes, tags and ratings; Portfolio transactions and prices |
+| `data/journal.sqlite` | Trade notes, tags and ratings; Portfolio transactions and prices; notifications |
+| `data/users.json`, `data/sessions.json` | Users (PINs stored only as salted hashes) and sign-ins |
 | `data/archive/` | Saved copy of each account and its deal history |
-| `data/settings.json` | Display settings shared by all your devices |
+| `data/settings/` | Each user's display settings, shared by all their devices |
 | `data/watchlist.json` | Watchlist symbols |
 | `data/known-terminals.json` | Terminals seen logged in, used for the offline warning |
 | `data/logs/` | Terminal connection logs and the weekend log |

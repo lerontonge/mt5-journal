@@ -299,11 +299,26 @@ function scopedAccounts() {
   return state.accounts.filter((account) => accountKey(account) === filters.account);
 }
 
-function accountTrades() {
+// "Bots only": leave out manual trades (magic number 0, i.e. placed by hand) from stats, charts, calendar and insights.
+let botsOnly = (() => { try { return localStorage.getItem("journal-bots-only") === "1"; } catch (error) { return false; } })();
+function isBotTrade(trade) { return Number(trade.magic || 0) !== 0; }
+function accountTrades(includeManual = false) {
   return state.trades.filter((trade) => {
+    if (botsOnly && !includeManual && !isBotTrade(trade)) return false;
     if (filters.account === "all") return true;
     return `${trade.login}@${trade.server}` === filters.account;
   });
+}
+function syncBotsToggles() {
+  document.querySelectorAll("[data-bots-toggle]").forEach((button) => button.setAttribute("aria-checked", String(botsOnly)));
+}
+function setBotsOnly(on) {
+  botsOnly = !!on;
+  try { localStorage.setItem("journal-bots-only", botsOnly ? "1" : "0"); } catch (error) {}
+  syncBotsToggles();
+  reviewStamp = ""; dashStamp = "";
+  if (!state) return;
+  renderMetrics(); renderInsights(); renderDashboard(); renderReview();
 }
 
 function filteredTrades() {
@@ -480,6 +495,7 @@ function renderAccountSwitch() {
 }
 
 function pageName() {
+  if (location.hash === "#portfolio" && me && !me.portfolio) return "overview";
   return ["#log", "#watchlist", "#portfolio", "#insights", "#news", "#settings"].includes(location.hash) ? location.hash.slice(1) : "overview";
 }
 
@@ -508,6 +524,8 @@ function showPage(name) {
     renderEditor();
   }
   if (insights) renderInsights();
+  if (settings) { renderMe(); loadUsers(); loadNotifySettings(); loadNetwork(); loadTelegram(); }
+  requestAnimationFrame(() => replayCharts($(`page-${name}`)));
   if (settings) renderTerminals();
   if (watchlist) startWatch();
   else stopWatch();
@@ -773,7 +791,7 @@ function buildCurve(trades, flows, startBalance, startTime) {
   let minEquity = equity;
   let maxDd = 0;
   let maxDdMoney = 0;
-  const points = [{ growth: 0, drawdown: 0, time: startTime }];
+  const points = [{ growth: 0, drawdown: 0, time: startTime, balance: startBalance, profit: 0 }];
   for (const event of events) {
     if (event.kind === "flow" && !isInterest(event)) {
       equity += event.amount;
@@ -792,7 +810,7 @@ function buildCurve(trades, flows, startBalance, startTime) {
     const drawdown = hwm > 0.5 ? (ddMoney / hwm) * 100 : 0;
     maxDd = Math.max(maxDd, drawdown);
     maxDdMoney = Math.max(maxDdMoney, ddMoney);
-    points.push({ growth, drawdown, time: event.time });
+    points.push({ growth, drawdown, time: event.time, balance: equity, profit, trade: event.kind === "trade" });
   }
   const last = points[points.length - 1];
   return {
@@ -952,36 +970,175 @@ function smoothPath(coords) {
   return path;
 }
 
-function growthChart(points) {
+// ---- Review chart: Growth, Balance, Profit, Growth by trade, Drawdown ----
+const REVIEW_VIEWS = {
+  growth: { label: "Growth", title: "Growth" },
+  balance: { label: "Balance", title: "Balance" },
+  profit: { label: "Profit", title: "Profit" },
+  trades: { label: "Growth by trade", title: "Growth by trade" },
+  drawdown: { label: "Drawdown", title: "Drawdown" },
+};
+let reviewView = REVIEW_VIEWS[localStorage.getItem("journal-review-chart")] ? localStorage.getItem("journal-review-chart") : "growth";
+
+// One point per day (the last value of the day; drawdown is the deepest of the day), with that day's lots.
+// A view of two days or less keeps every trade instead.
+function reviewSeries(curve, trades, start, end) {
+  const points = curve.points;
+  const lotsByDay = new Map();
+  for (const trade of trades) lotsByDay.set(dayKey(trade.close_time), (lotsByDay.get(dayKey(trade.close_time)) || 0) + Number(trade.volume || 0));
+  if (reviewView === "trades") {
+    const list = [points[0], ...points.filter((point) => point.trade)];
+    return list.map((point, index) => ({ ...point, x: index, lots: null, label: index ? `Trade ${index}` : "Start" }));
+  }
+  const fine = end - start <= 2 * 86400;
+  if (fine) return points.map((point) => ({ ...point, x: point.time, lots: null, label: chartWhen(point.time) }));
+  const days = new Map();
+  for (const point of points) {
+    const key = dayKey(point.time);
+    const day = days.get(key);
+    if (!day) days.set(key, { ...point, worst: point.drawdown });
+    else days.set(key, { ...point, worst: Math.max(day.worst, point.drawdown) });
+  }
+  return [...days.entries()].map(([key, day]) => {
+    const [y, m, d] = key.split("-").map(Number);
+    const noon = new Date(y, m - 1, d, 12).getTime() / 1000;
+    return { ...day, drawdown: day.worst, x: noon, lots: lotsByDay.get(key) || 0,
+      label: new Date(noon * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) };
+  });
+}
+
+function reviewValue(point) {
+  if (reviewView === "balance") return point.balance;
+  if (reviewView === "profit") return point.profit;
+  if (reviewView === "drawdown") return -point.drawdown;
+  return point.growth;
+}
+function reviewText(value) {
+  return reviewView === "balance" ? amount("review", value) : reviewView === "profit" ? (hidden.has("review") ? MASK : (value > 0 ? "+" : "") + money(value)) : signedPct(value);
+}
+function reviewAxis(value, step) {
+  if (reviewView !== "balance" && reviewView !== "profit") return axisTick(value, step, true);
+  if (hidden.has("review")) return "•••";
+  const shown = value * xcdRate();
+  const size = Math.abs(shown);
+  const body = size >= 10000 ? `${(size / 1000).toFixed(size >= 100000 ? 0 : 1)}k` : size.toFixed(step * xcdRate() < 1 ? 1 : 0);
+  return (shown < 0 ? "−" : reviewView === "profit" && shown > 0 ? "+" : "") + body;
+}
+
+// A smooth line that never bends above or below its points (monotone cubic), even when points are far apart.
+function monotonePath(points) {
+  const n = points.length;
+  if (n < 3) return points.map((point, i) => `${i ? "L" : "M"}${point[0].toFixed(1)},${point[1].toFixed(1)}`).join(" ");
+  const dx = [], slope = [];
+  for (let i = 0; i < n - 1; i++) {
+    dx.push(Math.max(points[i + 1][0] - points[i][0], 1e-6));
+    slope.push((points[i + 1][1] - points[i][1]) / dx[i]);
+  }
+  const tangent = [slope[0]];
+  for (let i = 1; i < n - 1; i++) tangent.push(slope[i - 1] * slope[i] <= 0 ? 0 : (3 * (dx[i - 1] + dx[i])) / ((2 * dx[i] + dx[i - 1]) / slope[i - 1] + (dx[i] + 2 * dx[i - 1]) / slope[i]));
+  tangent.push(slope[n - 2]);
+  let path = `M${points[0][0].toFixed(1)},${points[0][1].toFixed(1)}`;
+  for (let i = 0; i < n - 1; i++) {
+    const third = dx[i] / 3;
+    path += ` C${(points[i][0] + third).toFixed(1)},${(points[i][1] + tangent[i] * third).toFixed(1)} ${(points[i + 1][0] - third).toFixed(1)},${(points[i + 1][1] - tangent[i + 1] * third).toFixed(1)} ${points[i + 1][0].toFixed(1)},${points[i + 1][1].toFixed(1)}`;
+  }
+  return path;
+}
+
+function growthChart(curve, trades, start, end) {
   chartModel = null;
-  if (points.length < 2) return `<p class="sub">This view needs at least one closed trade before the growth line can be drawn.</p>`;
-  const width = 760, height = 250, padL = 58, padR = 14, padT = 16, padB = 28;
-  chartModel = { points, width, height, padL, padR, padT, padB };
-  const lows = points.map((point) => -point.drawdown), highs = points.map((point) => point.growth);
-  const scale = niceScale(Math.min(0, ...lows, ...highs) - 5, Math.max(0, ...highs) + 5);
-  const { min, max, step, ticks } = scale;
-  const x = (index) => padL + (index / (points.length - 1)) * (width - padL - padR);
+  const series = reviewSeries(curve, trades, start, end);
+  const headline = $("review-headline");
+  const finalPoint = curve.points[curve.points.length - 1];
+  const head = finalPoint ? (reviewView === "drawdown" ? -curve.maxDd : reviewView === "trades" ? finalPoint.growth : reviewValue(finalPoint)) : 0;
+  $("review-view-label").textContent = REVIEW_VIEWS[reviewView].title;
+  countTo(headline, head, (value) => (reviewView === "balance" ? amount("review", value) : reviewText(value)), reviewView);
+  headline.className = "review-headline " + (reviewView === "balance" ? "" : tone(head));
+  if (series.length < 2) return `<p class="sub">This view needs at least one closed trade before it can be drawn.</p>`;
+
+  // Drawn at the size it is shown, so text stays readable on a phone.
+  const box = $("growth-chart").clientWidth || 760;
+  const width = Math.max(300, Math.round(box)), height = width < 560 ? 230 : 280;
+  const padL = width < 560 ? 46 : 58, padR = 10, padT = 14, padB = 26;
+  const values = series.map(reviewValue);
+  const drawdown = reviewView === "drawdown";
+  const lo = Math.min(drawdown ? 0 : values[0], ...values), hi = Math.max(drawdown ? 0 : values[0], ...values);
+  const span = Math.max(hi - lo, reviewView === "balance" || reviewView === "profit" ? 1 : 0.5);
+  const { min, max, step, ticks } = niceScale(drawdown ? lo - span * 0.08 : lo - span * 0.06, drawdown ? 0 : hi + span * 0.06);
+  const x0 = series[0].x, x1 = series[series.length - 1].x;
+  const x = (value) => padL + ((value - x0) / Math.max(x1 - x0, 1e-9)) * (width - padL - padR);
   const y = (value) => padT + (1 - (value - min) / (max - min)) * (height - padT - padB);
-  const growthCoords = points.map((point,index) => [x(index),y(point.growth)]);
-  const ddCoords = points.map((point,index) => [x(index),y(-point.drawdown)]);
-  const growth = smoothPath(growthCoords), drawdown = smoothPath(ddCoords), zeroY = y(0);
-  const fill = `${drawdown} L${x(points.length-1).toFixed(1)},${zeroY.toFixed(1)} L${x(0).toFixed(1)},${zeroY.toFixed(1)} Z`;
   const ink = chartInk();
-  const horizontal = ticks.map(tick => `<line x1="${padL}" x2="${width-padR}" y1="${y(tick).toFixed(1)}" y2="${y(tick).toFixed(1)}" stroke="${ink.line}" stroke-width="1"></line>`).join("");
-  const labels = ticks.map(tick => `<text x="${padL-8}" y="${(y(tick)+4).toFixed(1)}" text-anchor="end" fill="${ink.muted}" font-size="11">${axisTick(tick,step,true)}</text>`).join("");
-  const marks=[], stride=Math.max(1,Math.ceil((points.length-1)/6));
-  for(let i=0;i<points.length;i+=stride) marks.push(i);
-  if(marks[marks.length-1]!==points.length-1) marks.push(points.length-1);
-  const vertical=marks.map(i=>`<line x1="${x(i).toFixed(1)}" x2="${x(i).toFixed(1)}" y1="${padT}" y2="${height-padB}" stroke="${ink.line}" stroke-width="1"></line>`).join("");
-  const xLabels=marks.map(i=>`<text x="${x(i).toFixed(1)}" y="${height-7}" text-anchor="middle" fill="${ink.muted}" font-size="10">${esc(new Date(points[i].time*1000).toLocaleDateString(undefined,{month:"short",day:"numeric"}))}</text>`).join("");
-  return `<svg class="chart growth-chart" viewBox="0 0 ${width} ${height}" role="img" aria-label="Growth and drawdown">
-    <rect x="${padL}" y="${padT}" width="${width-padL-padR}" height="${height-padT-padB}" fill="${ink.flat}" fill-opacity="0.18"></rect>
-    ${horizontal}${vertical}<line x1="${padL}" x2="${width-padR}" y1="${zeroY}" y2="${zeroY}" stroke="${ink.muted}" stroke-opacity="0.7" stroke-dasharray="4 3"></line>
-    ${labels}${xLabels}<path d="${fill}" fill="${ink.loss}" opacity="0.22"></path>
-    <path d="${drawdown}" fill="none" stroke="${ink.loss}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"></path>
-    <path d="${growth}" fill="none" stroke="${ink.growth}" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"></path>
-    <line id="chart-guide" visibility="hidden" stroke="${ink.accent}" stroke-width="1" y1="${padT}" y2="${height-padB}"></line>
+  const colour = drawdown ? ink.loss : reviewView === "trades" ? ink.accent : head < 0 ? ink.loss : ink.gain;
+  const grid = ticks.map((tick) => `<line x1="${padL}" x2="${width - padR}" y1="${y(tick).toFixed(1)}" y2="${y(tick).toFixed(1)}" stroke="${ink.line}" stroke-width="1"></line>
+      <text x="${padL - 8}" y="${(y(tick) + 4).toFixed(1)}" text-anchor="end" fill="${ink.muted}" font-size="11">${esc(reviewAxis(tick, step))}</text>`).join("");
+  // date (or trade number) labels
+  // evenly spaced labels, dropping any that would sit too close to the one before (the last always stays)
+  const wanted = width < 560 ? 4 : 6, gap = width < 560 ? 62 : 70;
+  const marks = [];
+  for (let k = wanted - 1; k >= 0; k--) {
+    const i = Math.round((k / (wanted - 1)) * (series.length - 1));
+    if (!marks.length || x(series[marks[marks.length - 1]].x) - x(series[i].x) >= gap) marks.push(i);
+  }
+  marks.reverse();
+  const xLabels = marks.map((i) => {
+    const point = series[i];
+    const text = reviewView === "trades" ? String(point.x)
+      : end - start <= 2 * 86400 ? new Date(point.x * 1000).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })
+      : new Date(point.x * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+    const anchor = i === 0 ? "start" : i === series.length - 1 ? "end" : "middle";
+    return `<text x="${x(point.x).toFixed(1)}" y="${height - 8}" text-anchor="${anchor}" fill="${ink.muted}" font-size="10">${esc(text)}</text>`;
+  }).join("");
+  // daily volume, faint along the bottom (not drawn on the drawdown and by-trade views)
+  let volume = "";
+  if (!drawdown && reviewView !== "trades" && series.some((point) => point.lots)) {
+    const most = Math.max(...series.map((point) => point.lots || 0));
+    const room = (height - padT - padB) * 0.24;
+    const barW = Math.max(2, Math.min(14, ((width - padL - padR) / series.length) * 0.55));
+    volume = series.filter((point) => point.lots).map((point) => {
+      const h = Math.max(2, (point.lots / most) * room);
+      return `<rect class="bar up" x="${(x(point.x) - barW / 2).toFixed(1)}" y="${(height - padB - h).toFixed(1)}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}" rx="1.5" fill="${colour}" opacity="0.22"></rect>`;
+    }).join("");
+  }
+  let body;
+  if (drawdown) {
+    const barW = Math.max(2, Math.min(16, ((width - padL - padR) / series.length) * 0.6));
+    body = series.filter((point) => point.drawdown > 0.0001).map((point) => {
+      const top = y(0), bottom = y(-point.drawdown);
+      return `<rect class="bar down" x="${(x(point.x) - barW / 2).toFixed(1)}" y="${top.toFixed(1)}" width="${barW.toFixed(1)}" height="${Math.max(1, bottom - top).toFixed(1)}" rx="1.5" fill="${colour}" opacity="0.85"></rect>`;
+    }).join("");
+  } else {
+    const coords = series.map((point, i) => [x(point.x), y(values[i])]);
+    const line = monotonePath(coords);
+    const base = y(Math.max(min, Math.min(max, reviewView === "balance" ? min : 0)));
+    const area = `${line} L${coords[coords.length - 1][0].toFixed(1)},${base.toFixed(1)} L${coords[0][0].toFixed(1)},${base.toFixed(1)} Z`;
+    body = `<defs><linearGradient id="review-fill" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="${colour}" stop-opacity="0.38"></stop><stop offset="100%" stop-color="${colour}" stop-opacity="0.02"></stop></linearGradient></defs>
+      <path class="area" d="${area}" fill="url(#review-fill)"></path>
+      <path class="line" pathLength="1" d="${line}" fill="none" stroke="${colour}" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"></path>`;
+  }
+  const zero = reviewView === "balance" || drawdown ? "" : `<line x1="${padL}" x2="${width - padR}" y1="${y(0).toFixed(1)}" y2="${y(0).toFixed(1)}" stroke="${ink.muted}" stroke-opacity="0.6" stroke-dasharray="4 3"></line>`;
+  chartModel = { width, padL, padR, xs: series.map((point) => x(point.x)), ys: values.map((value) => y(value)), series, values };
+  return `<svg class="chart growth-chart" viewBox="0 0 ${width} ${height}" role="img" aria-label="${esc(REVIEW_VIEWS[reviewView].title)} chart">
+    ${grid}${zero}${volume}${body}${xLabels}
+    <line id="chart-guide" visibility="hidden" stroke="${ink.muted}" stroke-width="1" stroke-dasharray="3 3" y1="${padT}" y2="${height - padB}"></line>
+    <circle id="chart-dot" visibility="hidden" r="4.5" fill="${colour}" stroke="${ink.flat}" stroke-width="2"></circle>
   </svg>`;
+}
+
+function syncReviewViews() {
+  document.querySelectorAll("#review-views button").forEach((button) => {
+    const on = button.dataset.view === reviewView;
+    button.classList.toggle("on", on);
+    button.setAttribute("aria-pressed", on ? "true" : "false");
+  });
+  const legend = $("review-legend");
+  if (legend) legend.hidden = reviewView === "drawdown" || reviewView === "trades";
+  const { start, end } = periodBounds();
+  const fine = end - start <= 2 * 86400;
+  const lineText = $("review-legend-line"), barText = $("review-legend-bar");
+  if (lineText) lineText.textContent = fine ? "Value after each trade" : "End-of-day value";
+  if (barText) barText.hidden = fine;
 }
 
 function chartPointer(event) {
@@ -992,26 +1149,38 @@ function onChartMove(event) {
   const tip = $("chart-tip");
   const svg = event.currentTarget.querySelector("svg");
   const pointer = chartPointer(event);
-  if (!svg || !chartModel || chartModel.points.length < 2 || pointer.clientX == null) {
+  if (!svg || !chartModel || chartModel.series.length < 2 || pointer.clientX == null) {
     tip.hidden = true;
     return;
   }
   const rect = svg.getBoundingClientRect();
   const viewX = ((pointer.clientX - rect.left) / rect.width) * chartModel.width;
-  const plot = chartModel.width - chartModel.padL - chartModel.padR;
-  let index = Math.round(((viewX - chartModel.padL) / plot) * (chartModel.points.length - 1));
-  index = Math.max(0, Math.min(chartModel.points.length - 1, index));
-  const point = chartModel.points[index];
-  const x = chartModel.padL + (index / (chartModel.points.length - 1)) * plot;
+  let index = 0;
+  chartModel.xs.forEach((value, i) => { if (Math.abs(value - viewX) < Math.abs(chartModel.xs[index] - viewX)) index = i; });
+  const point = chartModel.series[index];
+  const x = chartModel.xs[index];
   const guide = svg.querySelector("#chart-guide");
   guide.setAttribute("x1", x.toFixed(1));
   guide.setAttribute("x2", x.toFixed(1));
   guide.setAttribute("visibility", "visible");
+  const dot = svg.querySelector("#chart-dot");
+  dot.setAttribute("cx", x.toFixed(1));
+  dot.setAttribute("cy", chartModel.ys[index].toFixed(1));
+  dot.setAttribute("visibility", reviewView === "drawdown" ? "hidden" : "visible");
+  const rows = [`<strong>${esc(point.label)}</strong>`];
+  if (reviewView === "drawdown") rows.push(`<span>Drawdown ${esc(signedPct(-point.drawdown))}</span>`);
+  else {
+    rows.push(`<span>Growth ${esc(signedPct(point.growth))}</span>`);
+    rows.push(`<span>Balance ${esc(amount("review", point.balance))}</span>`);
+    rows.push(`<span>Profit ${esc(hidden.has("review") ? MASK : (point.profit > 0 ? "+" : "") + money(point.profit))}</span>`);
+    if (point.drawdown > 0.0001) rows.push(`<span>Drawdown ${esc(signedPct(-point.drawdown))}</span>`);
+  }
+  if (point.lots) rows.push(`<span>Volume ${esc(point.lots.toFixed(2))} lots</span>`);
   tip.hidden = false;
-  tip.innerHTML = `<strong>${esc(chartWhen(point.time))}</strong><span>Growth ${esc(signedPct(point.growth))}</span><span>Drawdown ${esc(signedPct(-point.drawdown))}</span>`;
+  tip.innerHTML = rows.join("");
   const wrap = event.currentTarget.parentElement.getBoundingClientRect();
   let left = pointer.clientX - wrap.left + 14;
-  let top = pointer.clientY - wrap.top - 28;
+  const top = pointer.clientY - wrap.top - 28;
   if (left + tip.offsetWidth > wrap.width) left = Math.max(8, left - tip.offsetWidth - 28);
   tip.style.left = `${left}px`;
   tip.style.top = `${Math.max(4, top)}px`;
@@ -1021,6 +1190,8 @@ function hideChartTip() {
   $("chart-tip").hidden = true;
   const guide = document.querySelector("#chart-guide");
   if (guide) guide.setAttribute("visibility", "hidden");
+  const dot = document.querySelector("#chart-dot");
+  if (dot) dot.setAttribute("visibility", "hidden");
 }
 
 function renderReview() {
@@ -1032,7 +1203,7 @@ function renderReview() {
   $("custom-period").hidden = reviewPeriod !== "custom";
   const chosen = state.accounts.find((account) => accountKey(account) === filters.account);
   const who = chosen ? chosen.name : "All accounts";
-  $("review-note").textContent = `${who} · ${periodLabel(reviewPeriod)}. Gain excludes deposits. Drawdown is the drop from the high of this view.`;
+  $("review-note").textContent = `${who} · ${periodLabel(reviewPeriod)}${botsOnly ? " · Bots only" : ""}. Gain excludes deposits. Drawdown is the drop from the high of this view.`;
   const { start, end } = periodBounds();
   const closedSince = accountTrades().filter((trade) => trade.status === "closed" && trade.close_time >= start);
   const flowsSince = scopedCashflows(start);
@@ -1041,13 +1212,16 @@ function renderReview() {
   const balance = scopedAccounts().reduce((sum, account) => sum + account.balance, 0);
   const equity = scopedAccounts().reduce((sum, account) => sum + account.equity, 0);
   const flowNet = flowsSince.reduce((sum, flow) => sum + flow.amount, 0);
-  const tradingNet = closedSince.reduce((sum, trade) => sum + trade.net, 0);
+  // The starting balance comes from every trade (manual too), so "Bots only" measures the bots against the real balance.
+  const tradingNet = accountTrades(true).filter((trade) => trade.status === "closed" && trade.close_time >= start).reduce((sum, trade) => sum + trade.net, 0);
   const startBalance = balance - tradingNet - flowNet;
   const stamp = [
     reviewPeriod,
+    reviewView,
     start.toFixed(0),
     end.toFixed(0),
     filters.account,
+    botsOnly,
     balance.toFixed(2),
     hiddenStamp(),
     trades.map((trade) => `${trade.key}:${trade.net.toFixed(2)}`).join(","),
@@ -1060,7 +1234,8 @@ function renderReview() {
   const R = (value) => amount("review", value);
   const B = (value) => amount("balance", value);
   const won = (count, rate) => (count ? `${count} (${rate == null ? "—" : `${rate.toFixed(0)}%`} won)` : "—");
-  $("growth-chart").innerHTML = growthChart(curve.points);
+  syncReviewViews();
+  paintChart($("growth-chart"), growthChart(curve, trades, start, end));
   $("review-stats").innerHTML = [
     `<div class="fx-label">Summary</div>`,
     fxRow("Gain", signedPct(stats.gain), tone(stats.gain)),
@@ -1125,12 +1300,205 @@ function monthDays() {
   return days;
 }
 
+// ---- Monthly returns: Table, Chart, Calendar and Summary views of closed results, in % or $ ----
+const MR_VIEWS = ["table", "chart", "calendar", "summary"];
+let mrView = MR_VIEWS.includes(localStorage.getItem("journal-mr-view")) ? localStorage.getItem("journal-mr-view") : "calendar";
+let mrUnit = localStorage.getItem("journal-mr-unit") === "money" ? "money" : "pct";
+const MONTH_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+// Each day's closed result for the selected account(s): net, trades, wins, lots, and its return, which is the day's
+// profit over the balance at the start of the day plus that day's deposits. Weeks, months and years compound the days,
+// so deposits and withdrawals do not count as gains or losses.
+function dailyReturns() {
+  const trades = accountTrades(true).filter((trade) => trade.status === "closed" && trade.close_time);
+  const flows = scopedCashflows(0);
+  const balanceNow = scopedAccounts().reduce((sum, account) => sum + Number(account.balance || 0), 0);
+  let balance = balanceNow - trades.reduce((sum, trade) => sum + trade.net, 0) - flows.reduce((sum, flow) => sum + flow.amount, 0);
+  const events = [
+    ...trades.map((trade) => ({ time: trade.close_time, trade })),
+    ...flows.map((flow) => ({ time: flow.time, flow })),
+  ].sort((a, b) => a.time - b.time || (a.flow ? -1 : 1));
+  const days = new Map();
+  for (const event of events) {
+    if (event.trade && botsOnly && !isBotTrade(event.trade)) { balance += event.trade.net; continue; } // manual: moves the balance only
+    const key = dayKey(event.time);
+    let day = days.get(key);
+    if (!day) {
+      day = { key, start: balance, added: 0, net: 0, count: 0, wins: 0, lots: 0 };
+      days.set(key, day);
+    }
+    if (event.flow && !isInterest(event.flow)) {
+      if (event.flow.amount > 0) day.added += event.flow.amount;
+      balance += event.flow.amount;
+    } else if (event.flow) {
+      day.net += event.flow.amount; // interest and dividends are earnings
+      balance += event.flow.amount;
+    } else {
+      const trade = event.trade;
+      day.net += trade.net;
+      day.count += 1;
+      if (trade.net > 0) day.wins += 1;
+      day.lots += Number(trade.volume || 0);
+      balance += trade.net;
+    }
+  }
+  for (const day of days.values()) {
+    const base = day.start + day.added;
+    day.ret = base > 0.5 ? day.net / base : 0;
+  }
+  return days;
+}
+// Totals over a set of days: net, compounded return, trades, wins, lots, traded days.
+function mrTotal(list) {
+  let growth = 1, net = 0, count = 0, wins = 0, lots = 0, traded = 0;
+  for (const day of list) {
+    growth *= 1 + day.ret;
+    net += day.net;
+    count += day.count;
+    wins += day.wins;
+    lots += day.lots;
+    if (day.count) traded += 1;
+  }
+  return { pct: (growth - 1) * 100, net, count, wins, lots, traded, active: list.some((day) => day.count || Math.abs(day.net) > 0.0001) };
+}
+// A percentage that rounds to zero shows as 0.00% (never -0.00%).
+function mrPct(value) {
+  return Math.abs(value) < 0.005 ? "0.00%" : signedPct(value);
+}
+function mrText(total, unit = mrUnit) {
+  if (!total || !total.active) return "–";
+  if (unit === "money") return isHidden("calendar") ? MASK : `${total.net > 0 ? "+" : ""}${money(total.net)}`;
+  return mrPct(total.pct);
+}
+function mrTone(total) {
+  if (!total || !total.active) return "";
+  const value = mrUnit === "money" ? total.net : total.pct;
+  return Math.abs(value) < (mrUnit === "money" ? 0.005 : 0.005) ? "" : tone(value);
+}
+function mrMonths(days) {
+  const months = new Map();
+  for (const day of days.values()) {
+    const key = day.key.slice(0, 7);
+    if (!months.has(key)) months.set(key, []);
+    months.get(key).push(day);
+  }
+  return months;
+}
+
+function mrTable(days) {
+  const months = mrMonths(days);
+  const years = [...new Set([...months.keys()].map((key) => key.slice(0, 4)))].sort().reverse();
+  const thisYear = String(new Date().getFullYear());
+  if (!years.includes(thisYear)) years.unshift(thisYear);
+  const rows = years.map((year) => {
+    const cells = MONTH_SHORT.map((name, index) => {
+      const key = `${year}-${String(index + 1).padStart(2, "0")}`;
+      const total = mrTotal(months.get(key) || []);
+      return { key, name, total };
+    });
+    const yearTotal = mrTotal([...days.values()].filter((day) => day.key.startsWith(year)));
+    return { year, cells, yearTotal };
+  });
+  const all = mrTotal([...days.values()]);
+  const desktop = `<div class="mr-table-wrap"><table class="mr-table">
+    <thead><tr><th>Year</th>${MONTH_SHORT.map((name) => `<th>${name}</th>`).join("")}<th class="mr-total-col">Total</th></tr></thead>
+    <tbody>${rows.map((row) => `<tr><th scope="row">${row.year}</th>${row.cells.map((cell) => `<td><button type="button" class="mr-cell ${mrTone(cell.total)}" data-mr-month="${cell.key}" ${cell.total.active ? "" : "disabled"} aria-label="${esc(`${cell.name} ${row.year}: ${mrText(cell.total)}`)}">${esc(mrText(cell.total))}</button></td>`).join("")}<td class="mr-total-col ${mrTone(row.yearTotal)}">${esc(mrText(row.yearTotal))}</td></tr>`).join("")}</tbody>
+    <tfoot><tr><th scope="row">Total</th><td colspan="12"></td><td class="mr-total-col mr-grand ${mrTone(all)}">${esc(mrText(all))}</td></tr></tfoot>
+  </table></div>`;
+  const phone = `<div class="mr-years">${rows.map((row, index) => `<details class="mr-year"${index === 0 ? " open" : ""}>
+      <summary><span class="mr-year-name">${row.year}</span><span class="mr-year-total ${mrTone(row.yearTotal)}">${esc(mrText(row.yearTotal))}</span><i class="mr-chev" aria-hidden="true"></i></summary>
+      <div class="mr-grid">${row.cells.map((cell) => `<button type="button" class="mr-tile ${mrTone(cell.total)}" data-mr-month="${cell.key}" ${cell.total.active ? "" : "disabled"}><span>${cell.name}</span><b>${esc(mrText(cell.total))}</b></button>`).join("")}</div>
+    </details>`).join("")}
+    <div class="mr-grand-row"><span>Total</span><b class="${mrTone(all)}">${esc(mrText(all))}</b></div></div>`;
+  return desktop + phone;
+}
+
+function mrChart(days) {
+  const months = mrMonths(days);
+  const now = new Date();
+  const list = [];
+  for (let back = 11; back >= 0; back -= 1) {
+    const date = new Date(now.getFullYear(), now.getMonth() - back, 1);
+    const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
+    list.push({ key, label: `${MONTH_SHORT[date.getMonth()]}${date.getMonth() === 0 || back === 11 ? ` ${String(date.getFullYear()).slice(2)}` : ""}`, total: mrTotal(months.get(key) || []) });
+  }
+  // Start at the first month with results, but always show at least six months.
+  const first = list.findIndex((item) => item.total.active);
+  const shown = list.slice(first < 0 ? 6 : Math.min(first, 6));
+  if (!shown.some((item) => item.total.active)) return `<p class="sub">No closed trades in the last twelve months.</p>`;
+  const value = (item) => (mrUnit === "money" ? item.total.net : item.total.pct);
+  const values = shown.map(value);
+  const box = $("mr-view").clientWidth || 700;
+  const width = Math.max(300, Math.round(box)), height = width < 560 ? 220 : 260;
+  const padL = width < 560 ? 44 : 56, padR = 8, padT = 12, padB = 26;
+  const { min, max, step, ticks } = niceScale(Math.min(0, ...values), Math.max(0, ...values) || 1);
+  const y = (v) => padT + (1 - (v - min) / (max - min)) * (height - padT - padB);
+  const slot = (width - padL - padR) / shown.length;
+  const ink = chartInk();
+  const masked = mrUnit === "money" && isHidden("calendar");
+  const axis = (v) => (masked ? "•••" : mrUnit === "money" ? `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(v * xcdRate()) >= 10000 ? `${(Math.abs(v * xcdRate()) / 1000).toFixed(0)}k` : Math.abs(v * xcdRate()).toFixed(0)}` : axisTick(v, step, true));
+  const grid = ticks.map((tick) => `<line x1="${padL}" x2="${width - padR}" y1="${y(tick).toFixed(1)}" y2="${y(tick).toFixed(1)}" stroke="${ink.line}"></line><text x="${padL - 7}" y="${(y(tick) + 4).toFixed(1)}" text-anchor="end" fill="${ink.muted}" font-size="11">${esc(axis(tick))}</text>`).join("");
+  const bars = shown.map((item, index) => {
+    const v = values[index];
+    const barW = Math.min(46, slot * 0.56);
+    const cx = padL + slot * (index + 0.5);
+    const top = Math.min(y(v), y(0)), h = Math.max(item.total.active ? 2 : 0, Math.abs(y(v) - y(0)));
+    const colour = v < 0 ? ink.loss : ink.gain;
+    const label = `<text x="${cx.toFixed(1)}" y="${height - 8}" text-anchor="middle" fill="${ink.muted}" font-size="10.5">${esc(item.label)}</text>`;
+    const tip = `<title>${esc(`${item.label}: ${mrText(item.total)}${item.total.count ? ` · ${item.total.count} trades` : ""}`)}</title>`;
+    return `<g class="mr-col" data-mr-month="${item.key}">${tip}<rect class="bar ${v < 0 ? "down" : "up"}" x="${(cx - barW / 2).toFixed(1)}" y="${top.toFixed(1)}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}" rx="3" fill="${colour}"></rect>${label}</g>`;
+  }).join("");
+  return `<svg class="chart mr-chart" viewBox="0 0 ${width} ${height}" role="img" aria-label="Monthly returns">
+    ${grid}<line x1="${padL}" x2="${width - padR}" y1="${y(0).toFixed(1)}" y2="${y(0).toFixed(1)}" stroke="${ink.muted}" stroke-opacity="0.7"></line>${bars}</svg>`;
+}
+
+function mrSummary(days) {
+  const now = new Date();
+  const today = dayKey(now.getTime() / 1000);
+  const weekStart = new Date(now.getFullYear(), now.getMonth(), now.getDate() - now.getDay());
+  const weekKey = dayKey(weekStart.getTime() / 1000);
+  const monthKey = today.slice(0, 7), yearKey = today.slice(0, 4);
+  const list = [...days.values()];
+  const cards = [
+    ["Today", mrTotal(list.filter((day) => day.key === today))],
+    ["This week", mrTotal(list.filter((day) => day.key >= weekKey && day.key <= today))],
+    ["This month", mrTotal(list.filter((day) => day.key.startsWith(monthKey)))],
+    ["This year", mrTotal(list.filter((day) => day.key.startsWith(yearKey)))],
+  ];
+  return `<div class="mr-summary">${cards.map(([label, total]) => {
+    const money_ = isHidden("calendar") ? MASK : `${total.net > 0 ? "+" : ""}${money(total.net)}`;
+    const main = mrUnit === "money" ? money_ : mrPct(total.pct);
+    const second = mrUnit === "money" ? mrPct(total.pct) : money_;
+    const rate = total.count ? `${((total.wins / total.count) * 100).toFixed(0)}% won` : "0% won";
+    return `<div class="mr-sum"><span>${label}</span><b class="${tone(mrUnit === "money" ? total.net : total.pct)}">${esc(main)}</b><em class="${tone(total.net)}">${esc(second)}</em>
+      <small>${total.count} trade${total.count === 1 ? "" : "s"} · ${rate} · ${total.lots.toFixed(2)} lots</small></div>`;
+  }).join("")}</div>`;
+}
+
+function syncMrControls() {
+  document.querySelectorAll("#mr-views button").forEach((button) => {
+    const on = button.dataset.mrView === mrView;
+    button.classList.toggle("on", on);
+    button.setAttribute("aria-pressed", on ? "true" : "false");
+  });
+  document.querySelectorAll("#mr-unit button").forEach((button) => {
+    const on = button.dataset.mrUnit === mrUnit;
+    button.classList.toggle("on", on);
+    button.setAttribute("aria-pressed", on ? "true" : "false");
+  });
+  $("mr-select").value = mrView;
+  $("calendar").hidden = mrView !== "calendar";
+  $("mr-view").hidden = mrView === "calendar";
+}
+
 function renderDashboard() {
   const days = monthDays();
   const nowDate = new Date();
   const chartDays = view.year === nowDate.getFullYear() && view.month === nowDate.getMonth()
     ? days.slice(0, nowDate.getDate()) : days;
-  const stamp = `${view.year}-${view.month}|${filters.account}|${filters.day}|${curveMode}|${hiddenStamp()}|${days.map((day) => `${day.net.toFixed(2)}:${day.count}`).join(",")}`;
+  const allClosed = accountTrades().filter((trade) => trade.status === "closed");
+  const balanceNow = scopedAccounts().reduce((sum, account) => sum + Number(account.balance || 0), 0);
+  const stamp = `${view.year}-${view.month}|${filters.account}|${botsOnly}|${filters.day}|${curveMode}|${hiddenStamp()}|${mrView}|${mrUnit}|${showXcd}|${dayKey(Date.now() / 1000)}|${balanceNow.toFixed(2)}|${allClosed.length}:${allClosed.reduce((sum, trade) => sum + trade.net, 0).toFixed(2)}|${days.map((day) => `${day.net.toFixed(2)}:${day.count}`).join(",")}`;
   if (stamp === dashStamp) return;
   dashStamp = stamp;
   const monthNet = days.reduce((sum, day) => sum + day.net, 0);
@@ -1140,32 +1508,56 @@ function renderDashboard() {
   $("month-net").className = `month-net ${tone(monthNet)}`;
   const now = new Date();
   $("month-next").disabled = view.year > now.getFullYear() || (view.year === now.getFullYear() && view.month >= now.getMonth());
-  $("calendar").innerHTML = calendarHtml(days);
-  $("daily-bars").innerHTML = dailyBars(chartDays);
-  $("curve").innerHTML = curveSvg(chartDays);
-  $("symbol-bars").innerHTML = symbolBars(days);
+  const returns = dailyReturns();
+  syncMrControls();
+  $("calendar").innerHTML = calendarHtml(days, returns);
+  if (mrView === "table") paintChart($("mr-view"), mrTable(returns));
+  else if (mrView === "chart") paintChart($("mr-view"), mrChart(returns));
+  else if (mrView === "summary") paintChart($("mr-view"), mrSummary(returns));
+  const monthTotal = mrTotal([...returns.values()].filter((day) => day.key.startsWith(`${view.year}-${String(view.month + 1).padStart(2, "0")}`)));
+  $("mr-month-note").innerHTML = monthTotal.active
+    ? `Month <b class="${tone(monthTotal.pct)}">${esc(mrPct(monthTotal.pct))}</b> · ${monthTotal.traded} traded day${monthTotal.traded === 1 ? "" : "s"}`
+    : "No closed trades this month";
+  paintChart($("daily-bars"), dailyBars(chartDays));
+  paintChart($("curve"), curveSvg(chartDays));
+  paintChart($("symbol-bars"), symbolBars(days));
   renderDayChip();
 }
 
-function calendarHtml(days) {
+function calendarHtml(days, returns = new Map()) {
   const headers = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
     .map((name) => `<div class="dow">${name}</div>`)
-    .join("");
+    .join("") + `<div class="dow wk">Week</div>`;
   const lead = new Date(view.year, view.month, 1).getDay();
-  const pads = Array.from({ length: lead }, () => `<div class="day-pad"></div>`).join("");
-  const maxAbs = Math.max(...days.map((day) => Math.abs(day.net)), 1);
+  const pct = mrUnit === "pct";
+  const metric = (day) => (pct ? ((returns.get(day.key) || {}).ret || 0) * 100 : day.net);
+  const maxAbs = Math.max(...days.map((day) => Math.abs(metric(day))), pct ? 0.01 : 1);
   const today = dayKey(Date.now() / 1000);
-  const cells = days.map((day) => {
-    const traded = day.count > 0;
-    const alpha = traded ? (0.22 + 0.62 * (Math.abs(day.net) / maxAbs)).toFixed(2) : "0";
-    const classes = ["day", traded ? tone(day.net) : "", day.key === today ? "today" : "", day.key === filters.day ? "selected" : ""]
-      .filter(Boolean)
-      .join(" ");
-    const profit = traded ? `<span class="p ${tone(day.net)}">${amount("calendar", day.net)}</span><span class="c">${day.count}<span class="cl"> trade${day.count === 1 ? "" : "s"}</span><span class="cs"> tr</span></span>` : "";
-    const spoken = traded ? `${day.key} ${isHidden("calendar") ? "amount hidden" : money(day.net)}` : day.key;
-    return `<button type="button" class="${classes}" data-day="${day.key}" style="--a:${alpha}" aria-label="${esc(spoken)}" ${traded ? "" : "disabled"}>${`<span class="d">${day.day}</span>`}${profit}</button>`;
-  }).join("");
-  return `<div class="cal">${headers}${pads}${cells}</div>`;
+  const slots = [...Array.from({ length: lead }, () => null), ...days];
+  while (slots.length % 7) slots.push(null);
+  let html = "";
+  for (let row = 0; row < slots.length; row += 7) {
+    const week = slots.slice(row, row + 7);
+    for (const day of week) {
+      if (!day) { html += `<div class="day-pad"></div>`; continue; }
+      const traded = day.count > 0;
+      const value = metric(day);
+      const alpha = traded ? (0.2 + 0.46 * (Math.abs(value) / maxAbs)).toFixed(2) : "0";
+      const flat = pct ? Math.abs(value) < 0.005 : Math.abs(value) < 0.005;
+      const classes = ["day", traded && !flat ? tone(value) : "", day.key === today ? "today" : "", day.key === filters.day ? "selected" : ""].filter(Boolean).join(" ");
+      const shown = pct ? mrPct(value) : amount("calendar", day.net);
+      const profit = traded
+        ? `<span class="p ${flat ? "" : tone(value)}">${esc(shown)}</span>`
+        : "";
+      const spoken = traded ? `${day.key} ${pct ? shown : isHidden("calendar") ? "amount hidden" : money(day.net)}` : day.key;
+      html += `<button type="button" class="${classes}" data-day="${day.key}" style="--a:${alpha}" aria-label="${esc(spoken)}" ${traded ? "" : "disabled"}><span class="d">${day.day}</span>${profit}</button>`;
+    }
+    const inWeek = week.filter(Boolean).map((day) => returns.get(day.key)).filter(Boolean);
+    const total = mrTotal(inWeek);
+    const number = Math.floor(row / 7) + 1;
+    html += `<div class="wk-cell ${total.active ? mrTone(total) : ""}"><span>Week ${number}</span><b>${esc(mrText(total))}</b><small>${total.traded ? `${total.traded} day${total.traded === 1 ? "" : "s"}` : ""}</small></div>`;
+  }
+  return `<div class="cal cal-weeks">${headers}${html}</div>`;
 }
 
 function runningTotal(days) {
@@ -1174,6 +1566,58 @@ function runningTotal(days) {
     equity += day.net;
     return equity;
   });
+}
+
+// ---- chart animation ----
+// Bars grow from their baseline, lines draw from left to right and fills sweep in behind them. A chart animates when
+// what it shows changes (not on the quiet refresh every few seconds) and when you open its page.
+const MOTION = !(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+function animateChart(box) {
+  if (!MOTION || !box || box.offsetParent === null) return;
+  const parts = box.querySelectorAll(".bar, .fill, .insight-fill, .p-bar i");
+  const step = parts.length > 1 ? Math.min(28, 420 / parts.length) : 0;
+  parts.forEach((part, index) => part.style.setProperty("--i", `${Math.round(index * step)}ms`));
+  box.classList.remove("anim");
+  void box.offsetWidth; // restart the animation
+  box.classList.add("anim");
+  clearTimeout(box._animTimer);
+  box._animTimer = setTimeout(() => box.classList.remove("anim"), 1700);
+}
+// Put markup in a chart box; animate only when it differs from what is already there.
+function paintChart(box, html) {
+  if (!box) return;
+  if (box._painted === html) return;
+  box._painted = html;
+  box.innerHTML = html;
+  animateChart(box);
+}
+// For boxes filled directly: animate when the given signature (by default the markup) changed since last time.
+function settle(box, signature) {
+  if (!box) return;
+  const now = signature == null ? box.innerHTML : signature;
+  if (box._painted === now) return;
+  box._painted = now;
+  animateChart(box);
+}
+// Roll a number from its previous value to the new one (the headline above a chart).
+function countTo(el, value, format, key) {
+  const from = el._key === key && Number.isFinite(el._value) ? el._value : 0;
+  el._key = key;
+  el._value = value;
+  cancelAnimationFrame(el._frame);
+  if (!MOTION || from === value || hidden.has("review")) { el.textContent = format(value); return; }
+  const began = performance.now(), length = 900;
+  const step = (now) => {
+    const t = Math.min(1, (now - began) / length);
+    const eased = 1 - Math.pow(1 - t, 3);
+    el.textContent = format(from + (value - from) * eased);
+    if (t < 1) el._frame = requestAnimationFrame(step);
+  };
+  el._frame = requestAnimationFrame(step);
+}
+function replayCharts(page) {
+  if (!MOTION || !page) return;
+  page.querySelectorAll("[data-anim]").forEach((box) => animateChart(box));
 }
 
 function chartSize(ratio) {
@@ -1227,7 +1671,7 @@ function dailyBars(days) {
     const tick = index % labelStep === 0
       ? `<text x="${(x + barW / 2).toFixed(1)}" y="${height - 6}" text-anchor="middle" fill="${ink.muted}" font-size="11">${day.day}</text>`
       : "";
-    return `<g><title>${day.key}: ${isHidden("charts") ? "amount hidden" : money(day.net)}</title><rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${heightPx.toFixed(1)}" rx="2" fill="${color}"></rect>${tick}</g>`;
+    return `<g><title>${day.key}: ${isHidden("charts") ? "amount hidden" : money(day.net)}</title><rect class="bar ${day.net < 0 ? "down" : "up"}" x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${heightPx.toFixed(1)}" rx="2" fill="${color}"></rect>${tick}</g>`;
   }).join("");
   return `<svg class="chart" viewBox="0 0 ${width} ${height}" width="100%" role="img" aria-label="Profit for each day of the month">
     <line x1="${padX}" x2="${width - padX}" y1="${zero}" y2="${zero}" stroke="${ink.line}"></line>
@@ -1285,9 +1729,9 @@ function curveSvg(days) {
     <line x1="${padL}" x2="${width - padR}" y1="${y(0).toFixed(1)}" y2="${y(0).toFixed(1)}" stroke="${ink.muted}" stroke-opacity="0.65" stroke-dasharray="4 3"></line>
     ${yLabels}
     ${xLabels}
-    <path d="${fill}" fill="${color}" opacity="0.18"></path>
-    <path d="${line}" fill="none" stroke="${color}" stroke-width="2.5" stroke-linejoin="round"></path>
-    <circle cx="${x(points.length - 1).toFixed(1)}" cy="${y(last).toFixed(1)}" r="3.5" fill="${color}"></circle>
+    <path class="area" d="${fill}" fill="${color}" opacity="0.18"></path>
+    <path class="line" pathLength="1" d="${line}" fill="none" stroke="${color}" stroke-width="2.5" stroke-linejoin="round"></path>
+    <circle class="end" cx="${x(points.length - 1).toFixed(1)}" cy="${y(last).toFixed(1)}" r="3.5" fill="${color}"></circle>
     <rect x="${padL}" y="${padT}" width="${plotW}" height="${plotH}" fill="none" stroke="${ink.muted}" stroke-opacity="0.6" stroke-width="1.25"></rect>
     <line id="curve-guide" visibility="hidden" stroke="${ink.accent}" stroke-width="1" y1="${padT}" y2="${padT + plotH}"></line>
   </svg>`;
@@ -1406,10 +1850,11 @@ const SESSION_DEFS = [
   { name: "New York", zone: "America/New_York", open: 9.5, close: 16, city: "New York, USA", kind: "equity" },
   { name: "London", zone: "Europe/London", open: 8, close: 17, city: "London, UK", kind: "forex" },
   { name: "Asia · Tokyo", zone: "Asia/Tokyo", open: 9, close: 18, city: "Tokyo, Japan", kind: "forex" },
-  // Gold, NASDAQ and S&P 500 trade 24/5 (Sunday 17:00 to Friday 17:00 New York), not on COMEX or cash-exchange hours.
-  { name: "Gold", zone: "America/New_York", open: 0, close: 24, city: "Gold", kind: "cfd" },
-  { name: "NASDAQ", zone: "America/New_York", open: 0, close: 24, city: "NASDAQ", kind: "cfd" },
-  { name: "S&P 500", zone: "America/New_York", open: 0, close: 24, city: "S&P 500", kind: "cfd" },
+  // Gold (COMEX GC), NASDAQ (E-mini NQ) and S&P 500 (E-mini ES) follow CME Globex: Sunday 18:00 to Friday 17:00
+  // New York, with a daily break 17:00-18:00. earlyClose is the halt on a US half-day (hours, New York time).
+  { name: "Gold", zone: "America/New_York", city: "Gold", kind: "cme", earlyClose: 13.75 },
+  { name: "NASDAQ", zone: "America/New_York", city: "NASDAQ", kind: "cme", earlyClose: 13.25 },
+  { name: "S&P 500", zone: "America/New_York", city: "S&P 500", kind: "cme", earlyClose: 13.25 },
 ];
 
 function zonedParts(date, zone) {
@@ -1551,19 +1996,113 @@ function forexWeekend(now) {
   const minutes=ny.hour*60+ny.minute;
   return (ny.weekday==="Fri" && minutes>=17*60) || ny.weekday==="Sat" || (ny.weekday==="Sun" && minutes<17*60);
 }
-// Pre-market and post-market windows around a session (hours in the market's own time zone).
+// Pre-market and after-hours exist only for stocks (New York: 4:00-9:30 and 16:00-20:00). Forex sessions have none.
 function extendedHours(def) {
-  return def.kind === "equity" ? { pre: 4, post: 20 } : { pre: def.open - 1, post: def.close + 1 };
+  return def.kind === "equity" ? { pre: 4, post: 20 } : { pre: def.open, post: def.close };
 }
-function sessionStatus(def, now) {
-  const parts=zonedParts(now,def.zone);
-  // Stocks are closed all day Saturday and Sunday. Forex and the 24/5 CFDs close on Friday at 17:00 New York
-  // and reopen on Sunday night at 17:00 New York.
-  if (def.kind === "equity" ? (parts.weekday === "Sat" || parts.weekday === "Sun") : forexWeekend(now)) return { status:"Weekend", parts };
-  if (def.kind === "cfd") {
-    const closedDay = (parts.month === 1 && parts.day === 1) || (parts.month === 12 && parts.day === 25);
-    return closedDay ? { status:"Holiday", parts, note: parts.month === 1 ? "New Year's Day" : "Christmas Day" } : { status:"Open", parts };
+// The next Monday 4:00 AM New York (US pre-market opens), in the viewer's local time.
+function preMarketReopenText(now) {
+  const ny = zonedParts(now, "America/New_York");
+  const order = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+  let days = (1 - order.indexOf(ny.weekday) + 7) % 7;
+  if (days === 0 && ny.hour * 60 + ny.minute >= 4 * 60) days = 7;
+  let target = new Date(now.getTime() + (days * 1440 + 4 * 60 - (ny.hour * 60 + ny.minute)) * 60000);
+  const t = zonedParts(target, "America/New_York"); // correct for a daylight-saving change in between
+  target = new Date(target.getTime() + (4 * 60 - (t.hour * 60 + t.minute)) * 60000);
+  return new Intl.DateTimeFormat(undefined, { weekday: "short", hour: "numeric", minute: "2-digit", hour12: true }).format(target);
+}
+// ---- CME Globex sessions ----
+// A session belongs to a trade date (Monday to Friday) and runs from 18:00 New York the evening before to 17:00.
+// On a US holiday CME trades the morning and halts at 13:00 (it reopens at 18:00 for the next trade date); on Good
+// Friday, Christmas Day and New Year's Day there is no session; on a US half-day it halts early. CME confirms each
+// holiday's exact hours about two weeks ahead.
+const CME_CLOSED = new Set(["Good Friday", "Christmas Day", "New Year's Day"]);
+// Milliseconds for a wall-clock time in New York (daylight saving handled).
+function zoneWall(zone, year, month, day, hour) {
+  const guess = Date.UTC(year, month - 1, day, Math.floor(hour), Math.round((hour % 1) * 60));
+  let ms = guess - timezoneOffsetMinutes(new Date(guess), zone) * 60000;
+  ms = guess - timezoneOffsetMinutes(new Date(ms), zone) * 60000;
+  return ms;
+}
+function nyWall(year, month, day, hour) { return zoneWall("America/New_York", year, month, day, hour); }
+// Every session interval (absolute times) between from and to: CME Globex sessions, or for New York, London and
+// Tokyo the regular session on each local trading day (plus pre-market and after-hours for New York).
+function sessionIntervals(def, from, to) {
+  if (def.kind === "cme") {
+    // Sessions plus the one-hour daily break between them (5-6 PM New York), drawn as its own marked segment.
+    const sessions = cmeSessions(def, from - 86400000, to + 86400000), out = [];
+    sessions.forEach((session, i) => {
+      out.push({ start: session.start, end: session.end, cls: "", title: "" });
+      const next = sessions[i + 1];
+      if (next && next.start > session.end && next.start - session.end <= 3600000) {
+        out.push({ start: session.end, end: next.start, cls: "brk", title: `Daily break · ${localClock(session.end)} – ${localClock(next.start)}` });
+      }
+    });
+    return out.filter((item) => item.end > from && item.start < to);
   }
+  const out = [];
+  const first = zonedParts(new Date(from - 2 * 86400000), def.zone);
+  const cursor = new Date(Date.UTC(first.year, first.month - 1, first.day));
+  for (; cursor.getTime() <= to + 2 * 86400000; cursor.setUTCDate(cursor.getUTCDate() + 1)) {
+    const parts = { year: cursor.getUTCFullYear(), month: cursor.getUTCMonth() + 1, day: cursor.getUTCDate() };
+    const w = weekdayOf(parts.year, parts.month, parts.day);
+    if (w === 0 || w === 6 || marketHoliday(def, parts)) continue;
+    const hours = sessionHours(def, parts);
+    const at = (hour) => zoneWall(def.zone, parts.year, parts.month, parts.day, hour);
+    if (hours.pre < hours.open) out.push({ start: at(hours.pre), end: at(hours.open), cls: "ext pre", title: "Pre-Market" });
+    out.push({ start: at(hours.open), end: at(hours.close), cls: "", title: "" });
+    if (hours.post > hours.close) out.push({ start: at(hours.close), end: at(hours.post), cls: "ext post", title: "Post-Market" });
+  }
+  return out.filter((item) => item.end > from && item.start < to);
+}
+function cmeSessions(def, fromMs, toMs) {
+  const sessions = [];
+  const first = zonedParts(new Date(fromMs - 3 * 86400000), "America/New_York");
+  const cursor = new Date(Date.UTC(first.year, first.month - 1, first.day));
+  const stop = toMs + 3 * 86400000;
+  for (; cursor.getTime() <= stop; cursor.setUTCDate(cursor.getUTCDate() + 1)) {
+    const y = cursor.getUTCFullYear(), m = cursor.getUTCMonth() + 1, d = cursor.getUTCDate();
+    const w = weekdayOf(y, m, d);
+    if (w < 1 || w > 5) continue;
+    const holiday = nyseHolidays(y)[`${m}-${d}`] || null;
+    if (holiday && CME_CLOSED.has(holiday)) continue;
+    const before = new Date(Date.UTC(y, m - 1, d - 1));
+    const start = nyWall(before.getUTCFullYear(), before.getUTCMonth() + 1, before.getUTCDate(), 18);
+    const closeHour = holiday ? 13 : nyseEarlyClose({ year: y, month: m, day: d }) ? def.earlyClose : 17;
+    const end = nyWall(y, m, d, closeHour);
+    if (end > fromMs && start < toMs) sessions.push({ start, end, closeHour, holiday, early: !holiday && closeHour !== 17 });
+  }
+  return sessions;
+}
+function localClock(ms, withDay) {
+  return new Intl.DateTimeFormat(undefined, withDay ? { weekday: "short", hour: "numeric", minute: "2-digit", hour12: true } : { hour: "numeric", minute: "2-digit", hour12: true }).format(new Date(ms));
+}
+function cmeStatus(def, now) {
+  const t = now.getTime();
+  const parts = zonedParts(now, def.zone);
+  const sessions = cmeSessions(def, t - 4 * 86400000, t + 8 * 86400000);
+  const current = sessions.find((session) => session.start <= t && t < session.end);
+  if (current) {
+    const note = current.holiday ? `${current.holiday} · halts ${localClock(current.end)}` : current.early ? `Early close ${localClock(current.end)}` : "";
+    return { status: "Open", parts, note, early: Boolean(current.holiday || current.early) };
+  }
+  const next = sessions.find((session) => session.start > t);
+  const opens = next ? `Opens ${localClock(next.start, true)}` : "";
+  const ny = parts, minutes = ny.hour * 60 + ny.minute;
+  const weekend = (ny.weekday === "Fri" && minutes >= 17 * 60) || ny.weekday === "Sat" || (ny.weekday === "Sun" && minutes < 18 * 60);
+  const holiday = nyseHolidays(ny.year)[`${ny.month}-${ny.day}`] || null;
+  if (weekend && !(holiday && CME_CLOSED.has(holiday))) return { status: "Weekend", parts, note: opens };
+  if (holiday) return { status: "Holiday", parts, note: `${holiday}${next ? ` · reopens ${localClock(next.start, true)}` : ""}` };
+  if (minutes >= 17 * 60 && minutes < 18 * 60) return { status: "Closed", parts, note: `Daily break · reopens ${localClock(next ? next.start : t)}` };
+  const halfDay = sessions.some((session) => session.early && session.end <= t && zonedParts(new Date(session.end), "America/New_York").day === ny.day);
+  return { status: "Closed", parts, note: halfDay ? `Closed early · ${opens.replace("Opens", "reopens")}` : opens };
+}
+
+function sessionStatus(def, now) {
+  if (def.kind === "cme") return cmeStatus(def, now);
+  const parts=zonedParts(now,def.zone);
+  // Stocks are closed all day Saturday and Sunday. Forex closes on Friday at 17:00 New York and reopens on Sunday at 17:00.
+  if (def.kind === "equity" ? (parts.weekday === "Sat" || parts.weekday === "Sun") : forexWeekend(now)) return { status:"Weekend", parts };
   const holiday=marketHoliday(def,parts);
   if (holiday) return { status:"Holiday", parts, note:holiday };
   const hours=sessionHours(def,parts);
@@ -1599,37 +2138,47 @@ function renderSessionClocks() {
   if (dateLine) dateLine.textContent=new Intl.DateTimeFormat(undefined,{weekday:"long",month:"long",day:"numeric"}).format(now);
   const labelOffset=window.matchMedia("(max-width: 800px)").matches?95:118;
   $("session-market-status").textContent=forexWeekend(now)?`Forex market · Weekend closure · reopens ${forexReopenText(now)}`:`${openCount} of ${SESSION_DEFS.length} markets open`;
+  const WINDOW = 24 * 3600000;
+  const windowStart = now.getTime() - WINDOW / 2, windowEnd = windowStart + WINDOW;
+  // Hour lines that move with the sessions (one per local hour), with a label every 3 hours.
+  const firstHour = new Date(windowStart); firstHour.setMinutes(0, 0, 0);
+  let ticks = "", axis = "";
+  const labelEvery = window.matchMedia("(max-width: 800px)").matches ? 6 : 3;
+  for (let t = firstHour.getTime() + 3600000; t < windowEnd; t += 3600000) {
+    const left = (((t - windowStart) / WINDOW) * 100).toFixed(3);
+    ticks += `<i class="session-tick" style="left:${left}%"></i>`;
+    const hour = new Date(t).getHours();
+    if (hour % labelEvery === 0) axis += `<span style="left:${left}%">${esc(new Intl.DateTimeFormat(undefined, { hour: "numeric", hour12: true }).format(new Date(t)))}</span>`;
+  }
   const rows=SESSION_DEFS.map(def=>{
     const {status,parts,note,early}=sessionStatus(def,now);
-    const zoneOffset=timezoneOffsetMinutes(now,def.zone);
-    const shift=(localOffset-zoneOffset)/60;
     const colorClass = def.name==="New York"?"new-york":def.name==="London"?"london":def.name==="Asia · Tokyo"?"asia":def.name.startsWith("Gold")?"gold":def.name==="NASDAQ"?"nasdaq":"sp500";
-    const always = def.kind === "cfd";
-    // One segment of the 24h track; wraps past midnight into a second span.
-    const segment=(from,to,extra="",title="")=>{
-      const start=((from+shift)%24+24)%24, span=to-from, first=Math.min(span,24-start), second=span-first;
-      const cls=`session-bar ${colorClass}${extra?` ${extra}`:""}`, tip=title?` title="${title}"`:"";
-      return `<span class="${cls}"${tip} style="left:${start/24*100}%;width:${first/24*100}%"></span>`+(second>0?`<span class="${cls}"${tip} style="left:0;width:${second/24*100}%"></span>`:"");
-    };
-    const hours = sessionHours(def,parts);
-    const bar = always
-      ? `<span class="session-bar ${colorClass}" style="left:.4%;width:99.2%"></span>`
-      : segment(hours.pre,hours.open,"ext pre","Pre-Market")+segment(hours.open,hours.close)+segment(hours.close,hours.post,"ext post","Post-Market");
+    const always = def.kind === "cme";
+    // A rolling 24 hours, 12 behind and 12 ahead: the now line stays in the middle and the sessions slide past it.
+    const bar = sessionIntervals(def, windowStart, windowEnd).map((item) => {
+      const from = Math.max(item.start, windowStart), to = Math.min(item.end, windowEnd);
+      const left = ((from - windowStart) / WINDOW) * 100, width = ((to - from) / WINDOW) * 100;
+      const tip = item.title || `${localClock(item.start, true)} – ${localClock(item.end, true)}`;
+      return `<span class="session-bar ${colorClass}${item.cls ? ` ${item.cls}` : ""}" title="${esc(tip)}" style="left:${left.toFixed(3)}%;width:${width.toFixed(3)}%"></span>`;
+    }).join("") + ticks;
+    const reopen = def.kind === "equity" && status === "Weekend" ? `Pre-market ${preMarketReopenText(now)}` : "";
     const state=status.toLowerCase().replace(/\s+/g,"-");
     const time=new Intl.DateTimeFormat(undefined,{timeZone:def.zone,hour:"2-digit",minute:"2-digit",hour12:true}).format(now);
     const city=def.name==="Asia · Tokyo"?"Tokyo":def.name;
     const marketLabel = city;
-    return `<div class="session-row"><div class="session-city"><strong>${esc(marketLabel)}</strong><span class="session-pill ${state}">${esc(status)}</span>${always ? "" : `<small>${time}</small>`}${note?`<small class="note${early?" early":""}">${esc(note)}</small>`:""}</div><div class="session-track" data-state="${state}" aria-label="${esc(city)} ${esc(status)}, session hours on a 24 hour local timeline">${bar}</div></div>`;
+    return `<div class="session-row"><div class="session-city"><strong>${esc(marketLabel)}</strong><span class="session-pill ${state}">${esc(status)}</span>${always ? "" : `<small>${time}</small>`}${note?`<small class="note${early?" early":""}">${esc(note)}</small>`:""}${reopen?`<small class="note">${esc(reopen)}</small>`:""}</div><div class="session-track" data-state="${state}" aria-label="${esc(city)} ${esc(status)}, session hours on a 24 hour local timeline">${bar}</div></div>`;
   }).join("");
-  $("session-clocks").innerHTML=`<div class="session-body"><div class="session-rows">${rows}</div><div class="session-now" style="left:calc(${localHour/24*100}% + ${labelOffset*(1-localHour/24)}px)" aria-hidden="true"><span>${esc(nowTime)}</span></div></div><div class="session-legend"><span><i class="legend-dot asia"></i>Asia / Tokyo</span><span><i class="legend-dot london"></i>London</span><span><i class="legend-dot new-york"></i>New York</span><span><i class="legend-dot gold"></i>Gold</span><span><i class="legend-dot nasdaq"></i>NASDAQ</span><span><i class="legend-dot sp500"></i>S&amp;P 500</span><span class="session-local-zone">${esc(Intl.DateTimeFormat().resolvedOptions().timeZone||"Local time")}</span></div><div class="session-legend session-key"><span><i class="key key-open"></i>Open</span><span><i class="key key-ext"></i>Pre-Market / Post-Market</span><span><i class="key key-closed"></i>Closed</span></div>`;
+  $("session-clocks").innerHTML=`<div class="session-body"><div class="session-rows">${rows}</div><div class="session-axis" aria-hidden="true">${axis}</div><div class="session-now" style="left:calc(50% + ${labelOffset/2}px)" aria-hidden="true"><span>${esc(nowTime)}</span></div></div><div class="session-legend"><span><i class="legend-dot asia"></i>Asia / Tokyo</span><span><i class="legend-dot london"></i>London</span><span><i class="legend-dot new-york"></i>New York</span><span><i class="legend-dot gold"></i>Gold</span><span><i class="legend-dot nasdaq"></i>NASDAQ</span><span><i class="legend-dot sp500"></i>S&amp;P 500</span><span class="session-local-zone">${esc(Intl.DateTimeFormat().resolvedOptions().timeZone||"Local time")}</span></div><div class="session-legend session-key"><span><i class="key key-open"></i>Open</span><span><i class="key key-ext"></i>Pre-Market / Post-Market</span><span><i class="key key-break"></i>Daily break</span><span><i class="key key-closed"></i>Closed</span></div>`;
   // Place the line from the real track position (column widths change with screen size) and keep the time tag inside the card.
   const clocks=$("session-clocks"), body=clocks.querySelector(".session-body"), track=clocks.querySelector(".session-track"), line=clocks.querySelector(".session-now");
   if (track && line && body && body.clientWidth) {
-    const frac=localHour/24, lineX=track.offsetLeft+track.offsetWidth*frac;
+    const frac=0.5, lineX=track.offsetLeft+track.offsetWidth*frac; // the now line stays in the middle
     line.style.left=`${lineX.toFixed(1)}px`;
     const tag=line.firstElementChild, half=tag.offsetWidth/2;
     const center=Math.min(Math.max(lineX,half-8),body.clientWidth-half+8);
     tag.style.left=`${(center-lineX).toFixed(1)}px`;
+    const axis=clocks.querySelector(".session-axis");
+    if (axis) { axis.style.marginLeft=`${track.offsetLeft}px`; axis.style.width=`${track.offsetWidth}px`; }
   }
 }
 function sessionForTrade(unix) {
@@ -1643,11 +2192,11 @@ function sessionForTrade(unix) {
 function insightBarChart(rows, formatter=(value)=>amount("insights",value)) {
   if(!rows.length || !rows.some(row=>row.count)) return `<p class="sub">No closed trades available for this grouping.</p>`;
   const max=Math.max(...rows.map(row=>Math.abs(row.net)),0.01);
-  return `<div class="insight-bars">${rows.map(row=>{const width=Math.max(1,Math.abs(row.net)/max*50);const left=row.net<0?50-width:50;return `<div class="insight-bar-row"><span class="insight-label">${esc(row.label)}</span><div class="insight-track"><i class="insight-fill ${tone(row.net)}" style="left:${left.toFixed(1)}%;width:${width.toFixed(1)}%"></i></div><strong class="insight-value ${tone(row.net)}">${formatter(row.net)}</strong><small>${row.count} trade${row.count===1?"":"s"}</small></div>`;}).join("")}</div>`;
+  return `<div class="insight-bars">${rows.map(row=>{const width=Math.max(1,Math.abs(row.net)/max*50);const left=row.net<0?50-width:50;return `<div class="insight-bar-row"><span class="insight-label">${esc(row.label)}</span><div class="insight-track"><i class="insight-fill ${tone(row.net)}${row.net < 0 ? " down" : ""}" style="left:${left.toFixed(1)}%;width:${width.toFixed(1)}%"></i></div><strong class="insight-value ${tone(row.net)}">${formatter(row.net)}</strong><small>${row.count} trade${row.count===1?"":"s"}</small></div>`;}).join("")}</div>`;
 }
 function renderInsights() {
   const closed=accountTrades().filter(t=>t.status==="closed"&&t.close_time);
-  $("insights-count").textContent=`${closed.length} closed trades`;
+  $("insights-count").textContent=`${closed.length} closed trades${botsOnly?" · bots only":""}`;
   const weekdays=["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"].map(label=>({label,net:0,count:0}));
   const sessions=["Asia","London","New York","Off-hours"].map(label=>({label,net:0,count:0}));
   const buckets=Array.from({length:6},(_,i)=>({label:`${String(i*4).padStart(2,"0")}:00–${String(i*4+4).padStart(2,"0")}:00`,net:0,count:0}));
@@ -1656,10 +2205,11 @@ function renderInsights() {
     const session=sessions.find(row=>row.label===sessionForTrade(trade.open_time||trade.close_time));session.net+=Number(trade.net||0);session.count++;
     const hour=new Date(trade.open_time*1000).getHours();const bucket=buckets[Math.min(5,Math.floor(hour/4))];bucket.net+=Number(trade.net||0);bucket.count++;
   }
-  $("weekday-insight").innerHTML=insightBarChart(weekdays);
-  $("session-insight").innerHTML=insightBarChart(sessions);
-  $("time-insight").innerHTML=insightBarChart(buckets);
+  paintChart($("weekday-insight"), insightBarChart(weekdays));
+  paintChart($("session-insight"), insightBarChart(sessions));
+  paintChart($("time-insight"), insightBarChart(buckets));
   renderMoreInsights(closed);
+  ["side", "hold", "streak", "lot", "edge", "pace", "cost", "extreme"].forEach((name) => settle($(`${name}-insight`)));
 }
 
 // ---- more insights: all from closed trades of the selected account ----
@@ -1677,7 +2227,7 @@ function insightBars(rows) {
     const width = Math.max(1, (Math.abs(row.net) / max) * 50);
     const left = row.net < 0 ? 50 - width : 50;
     const rate = row.winRate == null ? "" : ` · ${insPct(row.winRate)} won`;
-    return `<div class="insight-bar-row"><span class="insight-label">${esc(row.label)}</span><div class="insight-track"><i class="insight-fill ${tone(row.net)}" style="left:${left.toFixed(1)}%;width:${width.toFixed(1)}%"></i></div><strong class="insight-value ${tone(row.net)}">${insMoney(row.net)}</strong><small>${row.count} trade${row.count === 1 ? "" : "s"}${rate}</small></div>`;
+    return `<div class="insight-bar-row"><span class="insight-label">${esc(row.label)}</span><div class="insight-track"><i class="insight-fill ${tone(row.net)}${row.net < 0 ? " down" : ""}" style="left:${left.toFixed(1)}%;width:${width.toFixed(1)}%"></i></div><strong class="insight-value ${tone(row.net)}">${insMoney(row.net)}</strong><small>${row.count} trade${row.count === 1 ? "" : "s"}${rate}</small></div>`;
   }).join("")}</div>`;
 }
 function insStats(items) {
@@ -1820,6 +2370,8 @@ function serverAgo(seconds) {
   if (seconds < 172800) return `${Math.round(seconds / 3600)}h`;
   return `${Math.round(seconds / 86400)}d`;
 }
+function pingText(ms) { return ms >= 1000 ? `${(ms / 1000).toFixed(1)} s` : `${ms} ms`; }
+
 function renderServerLive() {
   const pill = $("server-live");
   if (!pill) return;
@@ -1835,27 +2387,33 @@ function renderServerLive() {
     text = `Server not answering · ${serverAgo(quiet)}`;
     title = `Last answer at ${new Date(server.lastOk).toLocaleTimeString()}.`;
   } else if (server.lastOk) {
-    const slow = server.ms > 2000;
+    // "Slow" only when the typical answer time is slow, not after one late reply.
+    const recent = (server.pings || []).slice(-5).sort((a, b) => a - b);
+    const typical = recent.length ? recent[Math.floor(recent.length / 2)] : server.ms;
+    const slow = typical > 2000;
     state_ = slow ? "slow" : "live";
-    const up = server.startedAt ? ` · up ${serverAgo(now / 1000 - server.startedAt)}` : "";
-    text = `${slow ? "Server slow" : "Server online"}${up}`;
+    const up = server.startedAt ? `<span class="live-up"> · up ${esc(serverAgo(now / 1000 - server.startedAt))}</span>` : "";
+    text = `${slow ? "Server slow" : "Server online"} · ${pingText(server.ms)}${up}`;
     const live = (state.terminals || []).filter((terminal) => terminal.connected).length;
-    title = `Journal server answered in ${server.ms} ms.` +
+    const all = server.pings || [];
+    title = `Journal server answered in ${server.ms} ms (typical ${typical} ms, slowest of the last ${all.length}: ${Math.max(...all, server.ms)} ms).` +
       (server.startedAt ? ` Running since ${new Date(server.startedAt * 1000).toLocaleString()}.` : "") +
       ` MetaTrader: ${live} of ${(state.terminals || []).length} terminals live.`;
   }
   pill.dataset.state = state_;
   pill.title = title;
-  $("server-live-text").textContent = text;
+  $("server-live-text").innerHTML = text.includes("<span") ? text : esc(text);
 }
 
 async function refresh() {
   try {
     const began = performance.now();
     const response = await fetch("/api/state");
+    if (response.status === 401) return signedOut();
     if (!response.ok) throw new Error(String(response.status));
     state = await response.json();
     server.ms = Math.round(performance.now() - began);
+    server.pings = [...(server.pings || []), server.ms].slice(-20);
     server.lastOk = Date.now();
     server.startedAt = (state.server && state.server.started_at) || 0;
     renderServerLive();
@@ -1876,6 +2434,7 @@ async function refresh() {
     renderReview();
     renderWatchlist();
     renderPortTrading();
+    renderBell();
   } catch (error) {
     server.lastFail = Date.now();
     renderServerLive();
@@ -1972,7 +2531,7 @@ function watchTerminals() {
 }
 
 function watchModel() {
-  const trades = accountTrades();
+  const trades = accountTrades(true);
   const open = new Map();
   const latest = new Map();
   for (const trade of trades) {
@@ -2311,7 +2870,7 @@ function renderWatchlist() {
   }
 
   // Suggestions for the add box: every symbol seen in your trades that is not already listed
-  const suggest = [...new Set(accountTrades().map((trade) => trade.symbol).filter(Boolean))]
+  const suggest = [...new Set(accountTrades(true).map((trade) => trade.symbol).filter(Boolean))]
     .filter((symbol) => !keep.has(symbol))
     .sort();
   const suggestKey = suggest.join("|");
@@ -2792,10 +3351,10 @@ function drawPortChart() {
   const last = series[series.length - 1];
   box.innerHTML = `<svg class="chart port-svg" viewBox="0 0 ${width} ${height}" width="100%" height="${height}" role="img" aria-label="Portfolio value over time">
     ${grid}${yText}${xText}
-    <path d="${area}" fill="${ink.growth}" opacity="0.12"></path>
-    <path d="${cost}" fill="none" stroke="${ink.muted}" stroke-width="1.6" stroke-dasharray="5 4" stroke-linejoin="round"></path>
-    <path class="p-line" d="${line}" fill="none" stroke="${ink.growth}" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"></path>
-    <circle cx="${x(t1).toFixed(1)}" cy="${y(last.value * k).toFixed(1)}" r="3.5" fill="${ink.growth}"></circle>
+    <path class="area" d="${area}" fill="${ink.growth}" opacity="0.12"></path>
+    <path class="area" d="${cost}" fill="none" stroke="${ink.muted}" stroke-width="1.6" stroke-dasharray="5 4" stroke-linejoin="round"></path>
+    <path class="p-line line" pathLength="1" d="${line}" fill="none" stroke="${ink.growth}" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"></path>
+    <circle class="end" cx="${x(t1).toFixed(1)}" cy="${y(last.value * k).toFixed(1)}" r="3.5" fill="${ink.growth}"></circle>
     <line id="port-guide" visibility="hidden" stroke="${ink.accent}" stroke-width="1" y1="${padT}" y2="${height - padB}"></line>
     <circle id="port-dot" visibility="hidden" r="4.5" fill="${ink.growth}" stroke="${ink.accent}" stroke-width="1.5"></circle>
   </svg>`;
@@ -3067,7 +3626,9 @@ function renderPortfolio() {
   portTradingStamp = "";
   renderPortPriceNote(positions);
   drawPortChart();
+  settle($("port-chart"));
   renderPortPositions(positions);
+  settle($("port-positions"), [currency, ...positions.map((item) => item.symbol + ":" + (item.allocation_pct || 0).toFixed(1))].join("|"));
   renderPortClosed(port.portfolio.closed.filter((item) => item.currency === currency));
   renderPortTx();
 }
@@ -3419,6 +3980,22 @@ function bind() {
   };
   $("review-from").addEventListener("change", applyCustom);
   $("review-to").addEventListener("change", applyCustom);
+  let reviewWidth = 0;
+  window.addEventListener("resize", () => {
+    const now = $("growth-chart").clientWidth;
+    if (Math.abs(now - reviewWidth) < 24) return;
+    reviewWidth = now;
+    reviewStamp = "";
+    renderReview();
+  });
+  $("review-views").addEventListener("click", (event) => {
+    const button = event.target.closest("button[data-view]");
+    if (!button || button.dataset.view === reviewView) return;
+    reviewView = button.dataset.view;
+    try { localStorage.setItem("journal-review-chart", reviewView); } catch (error) {}
+    hideChartTip();
+    renderReview();
+  });
   $("growth-chart").addEventListener("mousemove", onChartMove);
   $("growth-chart").addEventListener("mouseleave", hideChartTip);
   $("growth-chart").addEventListener("touchstart", onChartMove, { passive: true });
@@ -3437,6 +4014,30 @@ function bind() {
   });
   $("month-prev").addEventListener("click", () => shiftMonth(-1));
   $("month-next").addEventListener("click", () => shiftMonth(1));
+  const setMr = (key, value) => { try { localStorage.setItem(key, value); } catch (error) {} };
+  $("mr-views").addEventListener("click", (event) => {
+    const button = event.target.closest("button[data-mr-view]");
+    if (!button || button.dataset.mrView === mrView) return;
+    mrView = button.dataset.mrView; setMr("journal-mr-view", mrView); renderDashboard();
+  });
+  $("mr-select").addEventListener("change", () => {
+    if (!MR_VIEWS.includes($("mr-select").value)) return;
+    mrView = $("mr-select").value; setMr("journal-mr-view", mrView); renderDashboard();
+  });
+  $("mr-unit").addEventListener("click", (event) => {
+    const button = event.target.closest("button[data-mr-unit]");
+    if (!button || button.dataset.mrUnit === mrUnit) return;
+    mrUnit = button.dataset.mrUnit; setMr("journal-mr-unit", mrUnit); renderDashboard();
+  });
+  // A month in the table or chart opens that month in the calendar.
+  $("mr-view").addEventListener("click", (event) => {
+    const target = event.target.closest("[data-mr-month]");
+    if (!target || target.disabled) return;
+    const [year, month] = target.dataset.mrMonth.split("-").map(Number);
+    view.year = year; view.month = month - 1;
+    mrView = "calendar"; setMr("journal-mr-view", mrView);
+    renderDashboard();
+  });
   $("calendar").addEventListener("click", (event) => {
     const button = event.target.closest("button[data-day]");
     if (!button || button.disabled) return;
@@ -3449,7 +4050,7 @@ function bind() {
   $("page-insights").addEventListener("click", (event) => {
     const button = event.target.closest("[data-ins-trade]");
     if (!button) return;
-    const trade = accountTrades().find((item) => item.key === button.dataset.insTrade);
+    const trade = accountTrades(true).find((item) => item.key === button.dataset.insTrade);
     if (!trade) return;
     filters.day = dayKey(trade.close_time);
     renderDashboard();
@@ -3500,9 +4101,643 @@ function bind() {
   });
 }
 
-bind();
-refresh();
-renderSessionClocks();
-setInterval(renderSessionClocks, 1000);
-setInterval(refresh, 3000);
-setInterval(renderServerLive, 5000);
+// ---------------------------------------------------------------------------------------------
+// Users and PIN sign-in. Nothing loads until /api/auth/me says who is signed in; otherwise the PIN
+// screen is shown. A sign-in reloads the page so that person's own settings (theme, font...) apply.
+// ---------------------------------------------------------------------------------------------
+let me = null;
+const SYNCED_PREFIX = "journal-";
+const DEVICE_KEYS = new Set(["journal-last-user", "journal-notify-device", "journal-notified-id", "journal-opened"]);
+
+function greetingFor(date = new Date()) {
+  const hour = date.getHours();
+  if (hour >= 5 && hour < 12) return "Good morning";
+  if (hour >= 12 && hour < 17) return "Good afternoon";
+  return "Good evening";
+}
+function firstName(name) { return String(name || "").trim().split(/\s+/)[0] || ""; }
+
+async function api(method, url, body) {
+  const response = await fetch(url, {
+    method,
+    headers: body === undefined ? {} : { "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+    cache: "no-store",
+  });
+  let data = null;
+  try { data = await response.json(); } catch (error) {}
+  if (!response.ok) {
+    const detail = data && data.detail;
+    const error = new Error(typeof detail === "string" ? detail : "Something went wrong");
+    error.status = response.status;
+    throw error;
+  }
+  return data;
+}
+
+function signedOut() {
+  document.documentElement.dataset.auth = "locked";
+  location.reload();
+}
+
+// Signing out clears this browser's copy of the user's display settings, so the next person gets their own.
+function forgetUserSettings() {
+  try {
+    const keys = [];
+    for (let i = 0; i < localStorage.length; i += 1) keys.push(localStorage.key(i));
+    keys.filter((key) => key && key.startsWith(SYNCED_PREFIX) && !DEVICE_KEYS.has(key) && key !== "journal-theme" && key !== "journal-mode" && key !== "journal-font")
+      .forEach((key) => Storage.prototype.removeItem.call(localStorage, key));
+    Storage.prototype.removeItem.call(localStorage, "journal-sync-pending");
+  } catch (error) {}
+}
+
+async function endSession(forget) {
+  try { await api("POST", "/api/auth/logout"); } catch (error) {}
+  if (forget) forgetUserSettings();
+  try { sessionStorage.removeItem("journal-opened"); } catch (error) {}
+  document.documentElement.dataset.auth = "locked";
+  location.replace(location.pathname);
+}
+
+const KEYPAD = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "back", "0", "go"];
+const BACK_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 5H9l-7 7 7 7h12a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1z"/><path d="M18 9l-6 6M12 9l6 6"/></svg>';
+const GO_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>';
+
+function initials(name) {
+  const parts = String(name || "?").trim().split(/\s+/);
+  return ((parts[0] || "?")[0] + (parts.length > 1 ? parts[parts.length - 1][0] : (parts[0][1] || ""))).toUpperCase();
+}
+
+// The PIN screen: first-time setup (name + PIN + confirm) or sign in (choose user + PIN).
+function showLock(info) {
+  document.documentElement.dataset.auth = "locked";
+  const setup = info.setup;
+  const roster = info.users || [];
+  let lastUser = "";
+  try { lastUser = localStorage.getItem("journal-last-user") || ""; } catch (error) {}
+  let chosen = roster.some((user) => user.id === lastUser) ? lastUser : roster.length === 1 ? roster[0].id : "";
+  let step = setup ? "name" : "pin";
+  let firstPin = "";
+  let pin = "";
+  let busy = false;
+  const touch = window.matchMedia("(pointer: coarse)").matches;
+
+  const box = document.createElement("div");
+  box.id = "lock";
+  box.className = "lock";
+  box.setAttribute("role", "dialog");
+  box.setAttribute("aria-modal", "true");
+  box.setAttribute("aria-labelledby", "lock-title");
+  box.innerHTML = `
+    <div class="lock-card">
+      <img class="lock-logo" src="/icon-192.png?v=16" alt="" width="64" height="64">
+      <h1 id="lock-title">Journal</h1>
+      <p id="lock-sub" class="lock-sub"></p>
+      <div id="lock-users" class="lock-users" role="radiogroup" aria-label="User"></div>
+      <form id="lock-form" class="lock-form" autocomplete="off">
+        <input id="lock-name" class="lock-name" maxlength="40" placeholder="Your name" autocomplete="name" hidden>
+        <input id="lock-pin" class="lock-pin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="8" aria-label="PIN" autocomplete="current-password">
+        <div id="lock-dots" class="lock-dots" aria-hidden="true"></div>
+        <p id="lock-msg" class="lock-msg" role="alert"></p>
+        <div id="lock-keypad" class="keypad">${KEYPAD.map((key) => `<button type="${key === "go" ? "submit" : "button"}" data-key="${key}" class="${key === "go" ? "go" : key === "back" ? "back" : ""}" aria-label="${key === "go" ? "Continue" : key === "back" ? "Delete" : key}">${key === "back" ? BACK_ICON : key === "go" ? GO_ICON : key}</button>`).join("")}</div>
+        <button type="submit" id="lock-next" class="lock-next" hidden>Continue</button>
+      </form>
+    </div>`;
+  document.body.appendChild(box);
+  const nameInput = $("lock-name");
+  const pinInput = $("lock-pin");
+  if (touch) pinInput.readOnly = true; // the on-screen keypad is used; no phone keyboard over it
+
+  function message(text, bad) {
+    $("lock-msg").textContent = text || "";
+    $("lock-msg").classList.toggle("bad", !!bad);
+    if (bad) { const dots = $("lock-dots"); dots.classList.remove("shake"); void dots.offsetWidth; dots.classList.add("shake"); }
+  }
+  function draw() {
+    const naming = step === "name";
+    $("lock-sub").textContent = naming ? "Welcome. Create the first account to protect your journal."
+      : step === "new" ? "Choose a PIN of 4 to 8 digits."
+      : step === "confirm" ? "Enter the same PIN again."
+      : !roster.length ? "" : chosen ? "Enter your PIN" : "Who's signing in?";
+    const users = $("lock-users");
+    users.hidden = setup || roster.length < 2;
+    users.innerHTML = roster.map((user) => `<button type="button" role="radio" aria-checked="${user.id === chosen}" data-user="${esc(user.id)}"><span class="avatar">${esc(initials(user.name))}</span><span>${esc(user.name)}</span></button>`).join("");
+    nameInput.hidden = !naming;
+    pinInput.hidden = naming || (!setup && !chosen);
+    $("lock-dots").hidden = pinInput.hidden;
+    $("lock-keypad").hidden = pinInput.hidden;
+    $("lock-next").hidden = !naming;
+    $("lock-dots").innerHTML = Array.from({ length: Math.max(4, pin.length) }, (_, i) => `<i class="${i < pin.length ? "on" : ""}"></i>`).join("");
+    pinInput.value = pin;
+  }
+  function focus() {
+    if (step === "name") nameInput.focus();
+    else if (!pinInput.hidden && !touch) pinInput.focus();
+  }
+  async function submit() {
+    if (busy) return;
+    if (step === "name") {
+      if (!nameInput.value.trim()) return message("Enter your name", true);
+      step = "new"; pin = ""; message(""); draw(); focus(); return;
+    }
+    if (!/^\d{4,8}$/.test(pin)) return message("The PIN is 4 to 8 digits", true);
+    if (step === "new") { firstPin = pin; pin = ""; step = "confirm"; message(""); draw(); focus(); return; }
+    if (step === "confirm" && pin !== firstPin) { pin = ""; firstPin = ""; step = "new"; draw(); return message("The PINs didn't match. Choose a PIN again.", true); }
+    busy = true;
+    message("");
+    try {
+      const result = setup
+        ? await api("POST", "/api/auth/setup", { name: nameInput.value.trim(), pin })
+        : await api("POST", "/api/auth/login", { user_id: chosen, pin });
+      try {
+        localStorage.setItem("journal-last-user", result.user.id);
+        sessionStorage.setItem("journal-greet", "1");
+        sessionStorage.removeItem("journal-opened");
+      } catch (error) {}
+      box.classList.add("leaving");
+      location.reload();
+    } catch (error) {
+      busy = false;
+      pin = "";
+      draw();
+      message(error.message, true);
+      focus();
+    }
+  }
+  box.addEventListener("click", (event) => {
+    const user = event.target.closest("[data-user]");
+    if (user) { chosen = user.dataset.user; pin = ""; message(""); draw(); focus(); return; }
+    const key = event.target.closest("[data-key]");
+    if (!key || key.type === "submit") return;
+    if (key.dataset.key === "back") pin = pin.slice(0, -1);
+    else if (pin.length < 8) pin += key.dataset.key;
+    message("");
+    draw();
+  });
+  pinInput.addEventListener("input", () => { pin = pinInput.value.replace(/\D/g, "").slice(0, 8); message(""); draw(); });
+  document.addEventListener("keydown", (event) => {
+    if (!document.getElementById("lock") || step === "name" || document.activeElement === pinInput) return;
+    if (/^\d$/.test(event.key) && pin.length < 8) { pin += event.key; draw(); }
+    else if (event.key === "Backspace") { pin = pin.slice(0, -1); draw(); }
+    else if (event.key === "Enter") submit();
+  });
+  $("lock-form").addEventListener("submit", (event) => { event.preventDefault(); submit(); });
+  draw();
+  focus();
+}
+
+function showGreeting() {
+  let greet = false;
+  try { greet = sessionStorage.getItem("journal-greet") === "1"; sessionStorage.removeItem("journal-greet"); } catch (error) {}
+  if (!greet || !me) return;
+  const splash = document.createElement("div");
+  splash.className = "greet-splash";
+  splash.setAttribute("role", "status");
+  splash.innerHTML = `<p>${esc(greetingFor())},</p><strong>${esc(firstName(me.name))}</strong>`;
+  document.body.appendChild(splash);
+  splash.addEventListener("click", () => splash.remove());
+  setTimeout(() => splash.classList.add("out"), 1700);
+  setTimeout(() => splash.remove(), 2400);
+}
+
+function renderGreeting() {
+  const box = $("greeting");
+  if (box && me) box.textContent = `${greetingFor()}, ${firstName(me.name)}`;
+}
+
+// Auto-lock: no tap, click or key for the chosen time signs this device out (the PIN brings you back).
+let lastActive = Date.now();
+function autolockMinutes() {
+  try { const value = localStorage.getItem("journal-autolock"); return value === null ? 30 : Number(value) || 0; } catch (error) { return 30; }
+}
+function checkAutolock() {
+  const minutes = autolockMinutes();
+  if (me && minutes > 0 && Date.now() - lastActive > minutes * 60000) endSession(false);
+}
+function bindAutolock() {
+  const touchActive = () => { lastActive = Date.now(); };
+  ["pointerdown", "keydown", "wheel", "touchstart"].forEach((name) => window.addEventListener(name, touchActive, { passive: true }));
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") checkAutolock(); });
+  setInterval(checkAutolock, 15000);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Notifications: the bell (list kept by the server), pop-ups on this device, and phone push (ntfy).
+// ---------------------------------------------------------------------------------------------
+let bellItems = [];
+let bellSeen = 0;
+let notifyPrefs = null;
+
+function relTime(ts) {
+  const seconds = Math.max(0, Date.now() / 1000 - ts);
+  if (seconds < 60) return "just now";
+  if (seconds < 3600) return `${Math.floor(seconds / 60)}m ago`;
+  if (seconds < 86400) return `${Math.floor(seconds / 3600)}h ago`;
+  const date = new Date(ts * 1000);
+  return date.toLocaleDateString(undefined, { day: "numeric", month: "short" }) + " " + date.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+}
+function maskMoney(text) { return isHidden("trades") || isHidden("balance") ? String(text).replace(/[+-]?\$[\d,]+(\.\d+)?|[+-]?[\d,]+\.\d{2} [A-Z]{3}/g, MASK) : text; }
+
+function renderBell() {
+  const info = (state && state.notifications) || {};
+  const count = $("bell-count");
+  if (!count) return;
+  const unread = Number(info.unread || 0);
+  count.hidden = !unread;
+  count.textContent = unread > 9 ? "9+" : String(unread);
+  $("bell").setAttribute("aria-label", unread ? `Notifications, ${unread} unread` : "Notifications");
+  if (!$("bell-panel").hidden && info.latest > (bellItems[0] ? bellItems[0].id : 0)) loadBell(true);
+  deviceNotify(info);
+}
+
+function bellHtml() {
+  if (!bellItems.length) return `<li class="bell-empty">No notifications yet. Closed trades will show here.</li>`;
+  return bellItems.map((item) => {
+    const tone = item.net > 0 ? "gain" : item.net < 0 ? "loss" : "";
+    return `<li><button type="button" class="bell-item ${item.id > bellSeen ? "new" : ""}" data-note="${item.id}">
+      <i class="dot ${tone}" aria-hidden="true"></i>
+      <span class="bell-text"><strong>${esc(maskMoney(item.title))}</strong><span>${esc(maskMoney(item.body))}</span></span>
+      <time datetime="${new Date(item.ts * 1000).toISOString()}">${esc(relTime(item.ts))}</time>
+    </button></li>`;
+  }).join("");
+}
+
+async function loadBell(markRead) {
+  try {
+    const data = await api("GET", "/api/notifications?limit=40");
+    bellItems = data.items || [];
+    if (!markRead) bellSeen = data.seen;
+    $("bell-list").innerHTML = bellHtml();
+    if (markRead && data.latest > data.seen) {
+      const summary = await api("POST", "/api/notifications/seen", { id: data.latest });
+      if (state) state.notifications = summary;
+      const count = $("bell-count");
+      count.hidden = true;
+    }
+  } catch (error) {
+    if (error.status === 401) return signedOut();
+    $("bell-list").innerHTML = `<li class="bell-empty">Couldn't load notifications.</li>`;
+  }
+}
+
+function openBell(open) {
+  const panel = $("bell-panel");
+  panel.hidden = !open;
+  $("bell").setAttribute("aria-expanded", String(open));
+  if (open) { bellSeen = (state && state.notifications && state.notifications.seen) || 0; loadBell(true); }
+}
+
+function bindBell() {
+  $("bell").addEventListener("click", (event) => { event.stopPropagation(); openBell($("bell-panel").hidden); });
+  document.addEventListener("click", (event) => {
+    if (!$("bell-panel").hidden && !event.target.closest(".bell-wrap")) openBell(false);
+  });
+  document.addEventListener("keydown", (event) => { if (event.key === "Escape" && !$("bell-panel").hidden) { openBell(false); $("bell").focus(); } });
+  $("bell-list").addEventListener("click", (event) => {
+    const button = event.target.closest("[data-note]");
+    if (!button) return;
+    const item = bellItems.find((note) => String(note.id) === button.dataset.note);
+    const trade = item && state.trades.find((row) => (item.trades || []).includes(row.key));
+    openBell(false);
+    if (!trade) return;
+    filters.day = dayKey(trade.close_time);
+    renderDashboard();
+    selectTrade(trade.key);
+    location.hash = "log";
+  });
+  $("bell-foot").addEventListener("click", (event) => {
+    event.preventDefault();
+    openBell(false);
+    if (location.hash !== "#settings") location.hash = "settings"; else showPage("settings");
+    setTimeout(() => $("settings-notify").scrollIntoView({ behavior: "smooth", block: "start" }), 60);
+  });
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.addEventListener("message", (event) => { if (event.data && event.data.type === "open-notifications") openBell(true); });
+  }
+}
+
+// Pop-ups on this device: shown for notifications newer than the last one this device showed.
+function deviceNotifyOn() {
+  try { return localStorage.getItem("journal-notify-device") === "1" && "Notification" in window && Notification.permission === "granted"; } catch (error) { return false; }
+}
+let deviceBusy = false;
+async function deviceNotify(info) {
+  if (!deviceNotifyOn() || deviceBusy || !info || !info.latest) return;
+  let saved = null;
+  try { saved = localStorage.getItem("journal-notified-id"); } catch (error) {}
+  if (saved === null) { try { localStorage.setItem("journal-notified-id", String(info.latest)); } catch (error) {} return; }
+  const shown = Number(saved) || 0;
+  if (info.latest <= shown) return;
+  deviceBusy = true;
+  try {
+    const data = await api("GET", "/api/notifications?limit=10");
+    const fresh = (data.items || []).filter((item) => item.id > shown && Date.now() / 1000 - item.ts < 3600).reverse();
+    localStorage.setItem("journal-notified-id", String(info.latest));
+    const registration = "serviceWorker" in navigator ? await navigator.serviceWorker.getRegistration() : null;
+    for (const item of fresh) {
+      const options = { body: maskMoney(item.body), tag: `journal-${item.id}`, icon: "/icon-192.png?v=16", badge: "/favicon-32.png?v=16" };
+      if (registration) await registration.showNotification(maskMoney(item.title), options);
+      else new Notification(maskMoney(item.title), options);
+    }
+  } catch (error) {} finally { deviceBusy = false; }
+}
+
+function setToggle(id, on, disabled) {
+  const button = $(id);
+  button.setAttribute("aria-checked", String(!!on));
+  button.disabled = !!disabled;
+}
+
+function renderNotifySettings() {
+  if (!notifyPrefs) return;
+  setToggle("nt-closed", notifyPrefs.closed);
+  setToggle("nt-ntfy", notifyPrefs.ntfy);
+  $("nt-ntfy-help").hidden = !notifyPrefs.ntfy;
+  $("nt-topic").textContent = notifyPrefs.topic || "";
+  const supported = "Notification" in window;
+  const secure = window.isSecureContext;
+  const denied = supported && Notification.permission === "denied";
+  setToggle("nt-device", deviceNotifyOn(), !supported || !secure || denied);
+  $("nt-device-note").textContent = !supported ? "This browser can't show notifications"
+    : !secure ? "Needs the Journal opened over HTTPS on this device"
+    : denied ? "Blocked in this browser's site settings"
+    : "Pop-up notifications while the Journal is open";
+}
+
+async function loadNotifySettings() {
+  try { notifyPrefs = await api("GET", "/api/notifications/prefs"); renderNotifySettings(); } catch (error) { if (error.status === 401) signedOut(); }
+}
+async function saveNotify(values) {
+  try { notifyPrefs = await api("PUT", "/api/notifications/prefs", values); renderNotifySettings(); }
+  catch (error) { $("nt-msg").textContent = error.message; }
+}
+
+// Telegram: your own bot sends you the messages. The token is saved on the Journal server, never shown again.
+let tgState = null;
+let tgOpen = false;
+function renderTelegram() {
+  if (!tgState) return;
+  const ready = tgState.has_token && tgState.chat;
+  setToggle("tg-toggle", tgState.enabled && ready);
+  $("tg-help").hidden = !(tgOpen || (tgState.enabled && !ready));
+  $("tg-bot").textContent = tgState.bot ? `@${tgState.bot}` : "your bot";
+  $("tg-token").placeholder = tgState.has_token ? "Saved · paste a new token to replace it" : "123456789:ABC…";
+  $("tg-note").textContent = ready
+    ? `${tgState.enabled ? "On" : "Off"} · @${tgState.bot} → ${tgState.chat_name}`
+    : tgState.has_token ? "Almost done: press Start in your bot, then Connect" : "Messages from your own Telegram bot";
+  $("tg-connect").textContent = tgState.chat ? "Reconnect" : "Connect";
+}
+async function loadTelegram() {
+  try { tgState = await api("GET", "/api/notifications/telegram"); renderTelegram(); } catch (error) {}
+}
+async function telegramAction(method, url, body, done) {
+  $("tg-msg").textContent = "Working…";
+  try { const result = await api(method, url, body); if (result && "has_token" in result) tgState = result; $("tg-msg").textContent = done || ""; renderTelegram(); }
+  catch (error) { $("tg-msg").textContent = error.message; }
+}
+function bindTelegram() {
+  $("tg-toggle").addEventListener("click", () => {
+    if (!tgState) return;
+    const ready = tgState.has_token && tgState.chat;
+    if (!ready) { tgOpen = !tgOpen; renderTelegram(); if (tgOpen) $("tg-token").focus(); return; }
+    telegramAction("PUT", "/api/notifications/telegram", { enabled: !tgState.enabled }, tgState.enabled ? "Telegram messages off" : "Telegram messages on");
+  });
+  $("tg-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    const token = $("tg-token").value.trim();
+    if (!token) return;
+    telegramAction("PUT", "/api/notifications/telegram", { token }, "Token saved. Now press Start in your bot, then Connect.").then(() => { $("tg-token").value = ""; });
+  });
+  $("tg-connect").addEventListener("click", () => telegramAction("POST", "/api/notifications/telegram/connect", undefined, "Connected. Check Telegram for a message."));
+  $("tg-test").addEventListener("click", () => telegramAction("POST", "/api/notifications/telegram/test", undefined, "Sent. Check Telegram."));
+  $("tg-forget").addEventListener("click", () => { tgOpen = false; telegramAction("PUT", "/api/notifications/telegram", { forget: true }, "Disconnected"); });
+}
+
+function bindNotifySettings() {
+  $("nt-closed").addEventListener("click", () => saveNotify({ closed: !(notifyPrefs && notifyPrefs.closed) }));
+  $("nt-ntfy").addEventListener("click", () => { $("nt-msg").textContent = ""; saveNotify({ ntfy: !(notifyPrefs && notifyPrefs.ntfy) }); });
+  $("nt-new").addEventListener("click", () => { $("nt-msg").textContent = "New topic made. Subscribe to it in ntfy."; saveNotify({ new_topic: true }); });
+  $("nt-copy").addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText(notifyPrefs.topic); $("nt-msg").textContent = "Topic copied"; }
+    catch (error) { $("nt-msg").textContent = "Select the topic and copy it"; }
+  });
+  $("nt-test").addEventListener("click", async () => {
+    $("nt-msg").textContent = "Sending…";
+    try { await api("POST", "/api/notifications/test"); $("nt-msg").textContent = "Sent. Check your phone."; }
+    catch (error) { $("nt-msg").textContent = error.message; }
+  });
+  $("nt-device").addEventListener("click", async () => {
+    if (deviceNotifyOn()) { localStorage.setItem("journal-notify-device", "0"); return renderNotifySettings(); }
+    try {
+      const permission = Notification.permission === "granted" ? "granted" : await Notification.requestPermission();
+      if (permission === "granted") {
+        if ("serviceWorker" in navigator) { try { await navigator.serviceWorker.register("/sw.js"); } catch (error) {} }
+        localStorage.setItem("journal-notify-device", "1");
+        localStorage.setItem("journal-notified-id", String((state && state.notifications && state.notifications.latest) || 0));
+      }
+    } catch (error) {}
+    renderNotifySettings();
+  });
+}
+
+// ---------------------------------------------------------------------------------------------
+// Settings: your account, and (for admins) the users who can sign in.
+// ---------------------------------------------------------------------------------------------
+let userList = [];
+let editingUser = null;
+
+function renderMe() {
+  if (!me) return;
+  $("me-name").textContent = me.name;
+  $("me-role").textContent = me.admin ? " · Admin" : "";
+  if (document.activeElement !== $("me-name-input")) $("me-name-input").value = me.name;
+  $("autolock").value = String(autolockMinutes());
+  $("users-section").hidden = !me.admin;
+  renderGreeting();
+}
+
+function accountChoices() {
+  const known = new Map();
+  for (const account of (state && state.accounts) || []) known.set(Number(account.login), account.name ? `${account.login} · ${account.name}` : String(account.login));
+  for (const user of userList) for (const login of user.accounts || []) if (!known.has(login)) known.set(login, String(login));
+  return [...known.entries()].sort((a, b) => a[0] - b[0]);
+}
+
+function accessText(user) {
+  if (user.admin) return "Admin · all accounts";
+  const accounts = user.accounts === null ? "All accounts" : user.accounts.length ? user.accounts.join(", ") : "No accounts";
+  return `${accounts}${user.portfolio ? " · Portfolio" : ""}`;
+}
+
+function renderUsers() {
+  $("users-list").innerHTML = userList.map((user) => `
+    <li>
+      <span class="avatar">${esc(initials(user.name))}</span>
+      <span class="user-text"><strong>${esc(user.name)}${user.id === me.id ? " <em>(you)</em>" : ""}</strong><small>${esc(accessText(user))}</small></span>
+      <button type="button" class="ghost small" data-user-edit="${esc(user.id)}">Edit</button>
+      ${user.id === me.id ? "" : `<button type="button" class="ghost small danger" data-user-remove="${esc(user.id)}">Remove</button>`}
+    </li>`).join("");
+}
+
+async function loadNetwork() {
+  let data;
+  try { data = await api("GET", "/api/network"); } catch (error) { return; }
+  const rows = [
+    ...(data.links || []).map((link) => [link.label, { url: link.url }]),
+    ["Tailscale", data.tailscale],
+    ["NetBird", data.netbird],
+  ].filter(([, row]) => row);
+  $("network-section").hidden = !rows.length;
+  $("network-list").innerHTML = rows.map(([label, row]) => `
+    <li>
+      <span class="net-name">${esc(label)}</span>
+      ${row.url ? `<a href="${esc(row.url)}" target="_blank" rel="noopener">${esc(row.url.replace(/\/$/, ""))}</a>` : `<span class="sub">${esc(row.note || "Not available")}</span>`}
+      ${row.url ? `<button type="button" class="ghost small" data-copy="${esc(row.url)}">Copy</button>` : ""}
+    </li>`).join("");
+}
+
+async function loadUsers() {
+  if (!me || !me.admin) return;
+  try { userList = (await api("GET", "/api/users")).users || []; renderUsers(); } catch (error) { if (error.status === 401) signedOut(); }
+}
+
+function openUserForm(user) {
+  editingUser = user || null;
+  const form = $("user-form");
+  form.hidden = false;
+  $("user-add").hidden = true;
+  $("user-form-title").textContent = user ? `Edit ${user.name}` : "Add user";
+  $("uf-name").value = user ? user.name : "";
+  $("uf-pin").value = "";
+  $("uf-pin").placeholder = user ? "Leave blank to keep" : "4–8 digits";
+  $("uf-pin-label").textContent = user ? "New PIN" : "PIN";
+  $("uf-admin").checked = !!(user && user.admin);
+  $("uf-admin").disabled = !!(user && user.id === me.id);
+  $("uf-portfolio").checked = user ? !!user.portfolio : true;
+  $("uf-all").checked = !user || user.accounts === null;
+  const chosen = new Set((user && user.accounts) || []);
+  $("uf-account-list").innerHTML = accountChoices().map(([login, label]) =>
+    `<label class="check"><input type="checkbox" value="${login}" ${chosen.has(login) ? "checked" : ""}>${esc(label)}</label>`).join("")
+    || `<p class="sub">No trading accounts found yet.</p>`;
+  $("uf-msg").textContent = "";
+  syncUserForm();
+  $("uf-name").focus();
+}
+function closeUserForm() { $("user-form").hidden = true; $("user-add").hidden = false; editingUser = null; }
+function syncUserForm() {
+  const admin = $("uf-admin").checked;
+  $("uf-accounts").hidden = admin;
+  $("uf-portfolio").closest("label").hidden = admin;
+  $("uf-account-list").querySelectorAll("input").forEach((input) => { input.disabled = $("uf-all").checked; });
+  $("uf-account-list").classList.toggle("off", $("uf-all").checked);
+}
+
+async function saveUserForm() {
+  const pin = $("uf-pin").value.trim();
+  const body = {
+    name: $("uf-name").value.trim(),
+    admin: $("uf-admin").checked,
+    portfolio: $("uf-portfolio").checked,
+    all_accounts: $("uf-all").checked,
+    accounts: [...$("uf-account-list").querySelectorAll("input:checked")].map((input) => Number(input.value)),
+  };
+  if (!body.name) return ($("uf-msg").textContent = "Enter a name");
+  if (pin || !editingUser) {
+    if (!/^\d{4,8}$/.test(pin)) return ($("uf-msg").textContent = "The PIN must be 4 to 8 digits");
+    body.pin = pin;
+  }
+  try {
+    if (editingUser) await api("PUT", `/api/users/${encodeURIComponent(editingUser.id)}`, body);
+    else await api("POST", "/api/users", body);
+    closeUserForm();
+    await loadUsers();
+    if (editingUser === null && body.name) $("me-msg").textContent = "";
+  } catch (error) { $("uf-msg").textContent = error.message; }
+}
+
+function bindAccountSettings() {
+  $("me-name-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    try { me = (await api("PUT", "/api/auth/profile", { name: $("me-name-input").value })).user; renderMe(); loadUsers(); $("me-msg").textContent = "Name saved"; }
+    catch (error) { $("me-msg").textContent = error.message; }
+  });
+  $("pin-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const current = $("pin-current").value, next = $("pin-new").value;
+    if (!/^\d{4,8}$/.test(next)) return ($("me-msg").textContent = "The new PIN must be 4 to 8 digits");
+    try { await api("PUT", "/api/auth/pin", { current, new: next }); $("pin-current").value = ""; $("pin-new").value = ""; $("me-msg").textContent = "PIN changed. Other devices will ask for the new PIN."; }
+    catch (error) { $("me-msg").textContent = error.message; }
+  });
+  $("autolock").addEventListener("change", (event) => { localStorage.setItem("journal-autolock", event.target.value); lastActive = Date.now(); });
+  $("lock-now").addEventListener("click", () => endSession(false));
+  $("sign-out").addEventListener("click", () => endSession(true));
+  $("user-add").addEventListener("click", () => openUserForm(null));
+  $("network-list").addEventListener("click", async (event) => {
+    const button = event.target.closest("[data-copy]");
+    if (!button) return;
+    try { await navigator.clipboard.writeText(button.dataset.copy); button.textContent = "Copied"; }
+    catch (error) { button.textContent = "Select and copy"; }
+    setTimeout(() => { button.textContent = "Copy"; }, 2000);
+  });
+  $("uf-cancel").addEventListener("click", closeUserForm);
+  $("uf-admin").addEventListener("change", syncUserForm);
+  $("uf-all").addEventListener("change", syncUserForm);
+  $("user-form").addEventListener("submit", (event) => { event.preventDefault(); saveUserForm(); });
+  $("users-list").addEventListener("click", async (event) => {
+    const edit = event.target.closest("[data-user-edit]");
+    if (edit) return openUserForm(userList.find((user) => user.id === edit.dataset.userEdit));
+    const remove = event.target.closest("[data-user-remove]");
+    if (!remove) return;
+    if (remove.dataset.confirm !== "1") { remove.dataset.confirm = "1"; remove.textContent = "Confirm remove"; setTimeout(() => { remove.dataset.confirm = ""; remove.textContent = "Remove"; }, 4000); return; }
+    try { await api("DELETE", `/api/users/${encodeURIComponent(remove.dataset.userRemove)}`); await loadUsers(); }
+    catch (error) { $("me-msg").textContent = error.message; }
+  });
+}
+
+function applyAccess() {
+  // People without the Portfolio don't get its tab.
+  const link = document.querySelector('#pages a[href="#portfolio"]');
+  if (link) link.style.display = me.portfolio ? "" : "none";
+}
+
+document.addEventListener("click", (event) => {
+  const button = event.target.closest("[data-bots-toggle]");
+  if (button) setBotsOnly(!botsOnly);
+});
+
+async function startJournal() {
+  let info;
+  try { info = await api("GET", "/api/auth/me"); }
+  catch (error) {
+    document.documentElement.dataset.auth = "ok";
+    $("status").textContent = "Journal server is not responding";
+    setTimeout(startJournal, 5000);
+    return;
+  }
+  if (!info.user) { showLock(info); return; }
+  me = info.user;
+  document.documentElement.dataset.auth = "ok";
+  applyAccess();
+  bind();
+  bindBell();
+  bindNotifySettings();
+  bindTelegram();
+  bindAccountSettings();
+  bindAutolock();
+  syncBotsToggles();
+  renderMe();
+  loadUsers();
+  loadNotifySettings();
+  loadNetwork();
+  loadTelegram();
+  showGreeting();
+  refresh();
+  renderSessionClocks();
+  setInterval(renderSessionClocks, 1000);
+  setInterval(refresh, 3000);
+  setInterval(renderServerLive, 5000);
+  setInterval(renderGreeting, 60000);
+  if (deviceNotifyOn() && "serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+}
+
+startJournal();

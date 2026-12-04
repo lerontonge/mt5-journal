@@ -228,6 +228,7 @@ def _trade_from_bucket(*, login, server, name, currency, position_id, deals, pos
         "comment": " · ".join(comments),
         "exit": exit_reason,
         "status": status,
+        "settled": position is None and bool(outs),  # closed and its closing deal (with the profit) is in the history
         "sl": sl,
         "tp": tp,
     }

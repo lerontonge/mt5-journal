@@ -11,11 +11,13 @@ import threading
 import time
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field, field_validator
 
 from app.archive import Archive
+from app import auth, network, tls
+from app.notify import NotifyStore, Watcher, send_ntfy, send_telegram, link_telegram, TELEGRAM_TOKEN
 from app.book import build_state
 from app.discovery import discover
 from app.investments import InvestStore, install_error_handler, make_router as make_invest_router
@@ -166,7 +168,9 @@ def startup() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     supervisor = Supervisor()
     supervisor.start()
+    watcher.start()  # notifications for closed trades
     weekend.start(ROOT)  # closes MetaTrader for the weekend and reopens it after (mt5-weekend.ps1)
+    network.start(app, DATA)  # links through Tailscale and NetBird
 
 
 @app.on_event("shutdown")
@@ -178,7 +182,187 @@ def shutdown() -> None:
 KNOWN_TERMINALS = DATA / "known-terminals.json"
 STARTED_AT = time.time()
 archive = Archive(DATA / "archive")  # accounts and trade history, kept while terminals are closed
-settings_store = SettingsStore(DATA / "settings.json")
+users = auth.UserStore(DATA)
+notes_store = NotifyStore(DATA / "journal.sqlite")
+OPEN_API = {"/api/auth/me", "/api/auth/login", "/api/auth/setup", "/api/auth/logout"}
+
+
+def settings_for(user: dict) -> SettingsStore:
+    """Each user has their own display settings (theme, font, hidden amounts...)."""
+    return SettingsStore(DATA / "settings" / f"{user['id']}.json")
+
+
+@app.middleware("http")
+async def require_sign_in(request: Request, call_next):
+    """Every /api/ call needs a signed-in user, except signing in itself."""
+    path = request.url.path
+    if path.startswith("/api/") and path not in OPEN_API:
+        user = users.user_for(request.cookies.get(auth.COOKIE))
+        if user is None:
+            return JSONResponse({"detail": "Sign in to the journal"}, status_code=401)
+        if path.startswith("/api/investments") and not auth.can_see_portfolio(user):
+            return JSONResponse({"detail": "The Portfolio is not shared with you"}, status_code=403)
+        request.state.user = user
+    return await call_next(request)
+
+
+def _user(request: Request) -> dict:
+    return request.state.user
+
+
+def _set_cookie(response: Response, token: str) -> None:
+    response.set_cookie(auth.COOKIE, token, max_age=auth.SESSION_IDLE, httponly=True, samesite="lax", path="/")
+
+
+def _auth_error(error: Exception) -> HTTPException:
+    status = getattr(error, "status", 400)
+    return HTTPException(status_code=status, detail=str(error))
+
+
+class SetupIn(BaseModel):
+    name: str
+    pin: str
+
+
+class LoginIn(BaseModel):
+    user_id: str
+    pin: str
+
+
+class PinIn(BaseModel):
+    current: str
+    new: str
+
+
+class ProfileIn(BaseModel):
+    name: str
+
+
+class UserIn(BaseModel):
+    name: str | None = None
+    pin: str | None = None
+    admin: bool | None = None
+    accounts: list[int] | None = None
+    all_accounts: bool | None = None
+    portfolio: bool | None = None
+
+
+@app.get("/api/auth/me")
+def auth_me(request: Request) -> dict:
+    user = users.user_for(request.cookies.get(auth.COOKIE))
+    return {
+        "user": auth.UserStore.public(user) if user else None,
+        "setup": not users.has_users(),
+        "users": [] if user else users.roster(),
+    }
+
+
+@app.post("/api/auth/setup")
+def auth_setup(body: SetupIn, response: Response) -> dict:
+    try:
+        user, token = users.setup(body.name, body.pin)
+    except (auth.AuthError, ValueError) as error:
+        raise _auth_error(error)
+    old = DATA / "settings.json"  # settings from before there were users belong to the first user
+    if old.exists():
+        try:
+            target = DATA / "settings" / f"{user['id']}.json"
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(old.read_text(encoding="utf-8"), encoding="utf-8")
+        except OSError:
+            pass
+    _set_cookie(response, token)
+    return {"user": auth.UserStore.public(user)}
+
+
+@app.post("/api/auth/login")
+def auth_login(body: LoginIn, response: Response) -> dict:
+    try:
+        user, token = users.login(body.user_id, body.pin)
+    except (auth.AuthError, ValueError) as error:
+        raise _auth_error(error)
+    _set_cookie(response, token)
+    return {"user": auth.UserStore.public(user)}
+
+
+@app.post("/api/auth/logout")
+def auth_logout(request: Request, response: Response) -> dict:
+    users.end_session(request.cookies.get(auth.COOKIE))
+    response.delete_cookie(auth.COOKIE, path="/")
+    return {"ok": True}
+
+
+@app.put("/api/auth/pin")
+def auth_pin(body: PinIn, request: Request) -> dict:
+    try:
+        users.change_own_pin(_user(request)["id"], body.current, body.new, request.cookies.get(auth.COOKIE))
+    except (auth.AuthError, ValueError) as error:
+        raise _auth_error(error)
+    return {"ok": True}
+
+
+@app.put("/api/auth/profile")
+def auth_profile(body: ProfileIn, request: Request) -> dict:
+    user = _user(request)
+    try:
+        return {"user": users.change(user["id"], {"name": body.name}, {"admin": False})}
+    except (auth.AuthError, ValueError) as error:
+        raise _auth_error(error)
+
+
+def _admin(request: Request) -> dict:
+    user = _user(request)
+    if not user.get("admin"):
+        raise HTTPException(status_code=403, detail="Only an admin can manage users")
+    return user
+
+
+def _user_changes(body: UserIn) -> dict:
+    changes = {key: value for key, value in body.model_dump().items() if value is not None and key != "all_accounts"}
+    if body.all_accounts:
+        changes["accounts"] = None
+    elif body.accounts is not None:
+        changes["accounts"] = body.accounts
+    return changes
+
+
+@app.get("/api/users")
+def list_users(request: Request) -> dict:
+    _admin(request)
+    return {"users": users.list()}
+
+
+@app.post("/api/users")
+def add_user(body: UserIn, request: Request) -> dict:
+    _admin(request)
+    try:
+        return users.add(
+            body.name, body.pin, admin=bool(body.admin),
+            accounts=None if body.all_accounts or body.accounts is None else body.accounts,
+            portfolio=True if body.portfolio is None else body.portfolio,
+        )
+    except (auth.AuthError, ValueError) as error:
+        raise _auth_error(error)
+
+
+@app.put("/api/users/{user_id}")
+def change_user(user_id: str, body: UserIn, request: Request) -> dict:
+    actor = _admin(request)
+    keep = request.cookies.get(auth.COOKIE) if user_id == actor["id"] else None
+    try:
+        return users.change(user_id, _user_changes(body), actor, keep)
+    except (auth.AuthError, ValueError) as error:
+        raise _auth_error(error)
+
+
+@app.delete("/api/users/{user_id}")
+def remove_user(user_id: str, request: Request) -> dict:
+    actor = _admin(request)
+    try:
+        users.remove(user_id, actor)
+    except (auth.AuthError, ValueError) as error:
+        raise _auth_error(error)
+    return {"ok": True}
 
 
 class SettingsIn(BaseModel):
@@ -186,16 +370,141 @@ class SettingsIn(BaseModel):
 
 
 @app.get("/api/settings")
-def get_settings() -> dict:
-    return settings_store.get()
+def get_settings(request: Request) -> dict:
+    return settings_for(_user(request)).get()
 
 
 @app.put("/api/settings")
-def put_settings(body: SettingsIn) -> dict:
+def put_settings(body: SettingsIn, request: Request) -> dict:
     try:
-        return settings_store.update(body.values)
+        return settings_for(_user(request)).update(body.values)
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error))
+
+
+class NotifyPrefsIn(BaseModel):
+    closed: bool | None = None
+    ntfy: bool | None = None
+    server: str | None = None
+    new_topic: bool | None = None
+
+
+class SeenIn(BaseModel):
+    id: int
+
+
+@app.get("/api/network")
+def network_links() -> dict:
+    """How to open the journal from your other devices (Tailscale and NetBird)."""
+    return network.info()
+
+
+@app.get("/api/notifications")
+def list_notifications(request: Request, limit: int = 60) -> dict:
+    user = _user(request)
+    prefs = notes_store.prefs(user["id"])
+    items = notes_store.for_user(user, max(1, min(limit, 200)))
+    if not prefs["closed"]:
+        items = [item for item in items if item["kind"] != "closed"]
+    return {"items": items, **notes_store.summary(user)}
+
+
+@app.post("/api/notifications/seen")
+def notifications_seen(body: SeenIn, request: Request) -> dict:
+    user = _user(request)
+    notes_store.mark_seen(user["id"], body.id)
+    return notes_store.summary(user)
+
+
+@app.get("/api/notifications/prefs")
+def get_notify_prefs(request: Request) -> dict:
+    return notes_store.prefs(_user(request)["id"])
+
+
+@app.put("/api/notifications/prefs")
+def put_notify_prefs(body: NotifyPrefsIn, request: Request) -> dict:
+    try:
+        return notes_store.set_prefs(_user(request)["id"], body.model_dump())
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error))
+
+
+class TelegramIn(BaseModel):
+    enabled: bool | None = None
+    token: str | None = None
+    forget: bool | None = None
+
+
+@app.get("/api/notifications/telegram")
+def get_telegram(request: Request) -> dict:
+    return notes_store.telegram(_user(request)["id"])
+
+
+@app.put("/api/notifications/telegram")
+def put_telegram(body: TelegramIn, request: Request) -> dict:
+    user_id = _user(request)["id"]
+    if body.forget:
+        return notes_store.set_telegram(user_id, enabled=False, token="", bot="", chat_id="", chat_name="")
+    if body.token is not None:
+        token = body.token.strip()
+        if not TELEGRAM_TOKEN.match(token):
+            raise HTTPException(status_code=400, detail="That doesn't look like a bot token from BotFather (numbers, a colon, then letters)")
+        try:
+            found = link_telegram(token)
+        except Exception as error:  # noqa: BLE001
+            raise HTTPException(status_code=400, detail=f"Telegram didn't accept the token: {error} (checked with {tls.source()})")
+        notes_store.set_telegram(user_id, token=token, bot=found["bot"], chat_id="", chat_name="")
+    if body.enabled is not None:
+        notes_store.set_telegram(user_id, enabled=body.enabled)
+    return notes_store.telegram(user_id)
+
+
+@app.post("/api/notifications/telegram/connect")
+def connect_telegram(request: Request) -> dict:
+    """Find your chat with the bot (after you pressed Start in Telegram) and send a first message."""
+    user_id = _user(request)["id"]
+    tg = notes_store.telegram(user_id, secret=True)
+    if not tg["token"]:
+        raise HTTPException(status_code=400, detail="Save your bot token first")
+    try:
+        found = link_telegram(tg["token"])
+    except Exception as error:  # noqa: BLE001
+        raise HTTPException(status_code=502, detail=f"Could not reach Telegram: {error}")
+    chat = found["chat"]
+    if not chat:
+        raise HTTPException(status_code=409, detail=f"Open @{found['bot'] or 'your bot'} in Telegram, press Start (or send it any message), then try again")
+    name = " ".join(part for part in (chat.get("first_name"), chat.get("last_name")) if part) or chat.get("username") or "you"
+    notes_store.set_telegram(user_id, enabled=True, bot=found["bot"], chat_id=str(chat["id"]), chat_name=name)
+    try:
+        send_telegram(tg["token"], str(chat["id"]), "Journal connected", "You'll get a message here each time a closed trade changes your balance.")
+    except Exception as error:  # noqa: BLE001
+        raise HTTPException(status_code=502, detail=f"Connected, but the first message failed: {error}")
+    return notes_store.telegram(user_id)
+
+
+@app.post("/api/notifications/telegram/test")
+def test_telegram(request: Request) -> dict:
+    tg = notes_store.telegram(_user(request)["id"], secret=True)
+    if not (tg["token"] and tg["chat_id"]):
+        raise HTTPException(status_code=400, detail="Connect Telegram first")
+    try:
+        send_telegram(tg["token"], tg["chat_id"], "Test notification", "Notifications from the Journal are working.")
+    except Exception as error:  # noqa: BLE001
+        raise HTTPException(status_code=502, detail=f"Telegram: {error}")
+    return {"ok": True}
+
+
+@app.post("/api/notifications/test")
+def test_notification(request: Request) -> dict:
+    """Send a test push to this user's phone (ntfy). Waits for the answer so the page can say if it worked."""
+    prefs = notes_store.prefs(_user(request)["id"])
+    if not prefs["topic"]:
+        raise HTTPException(status_code=400, detail="Turn on phone push first")
+    try:
+        send_ntfy(prefs["server"], prefs["topic"], "Test notification", "Notifications from the Journal are working.", ["white_check_mark"])
+    except Exception as error:  # noqa: BLE001
+        raise HTTPException(status_code=502, detail=f"Could not reach {prefs['server']}: {error}")
+    return {"ok": True}
 
 
 
@@ -227,11 +536,21 @@ def _known_terminals(terminals: list[dict]) -> dict[str, str]:
     return known
 
 
-@app.get("/api/state")
-def state() -> dict:
+def _full_state() -> dict:
     result = build_state(discover(), _snapshots(), store.all_notes(), time.time(), archive)
     result["known_terminals"] = _known_terminals(result.get("terminals") or [])
+    return result
+
+
+watcher = Watcher(notes_store, users, _full_state, DATA / "notify-seen.json")
+
+
+@app.get("/api/state")
+def state(request: Request) -> dict:
+    user = _user(request)
+    result = auth.filter_state(_full_state(), user)
     result["server"] = {"started_at": STARTED_AT, "pid": os.getpid()}
+    result["notifications"] = notes_store.summary(user)
     return result
 
 
@@ -250,7 +569,8 @@ def _touch_watch() -> None:
 
 
 @app.get("/api/quotes")
-def quotes() -> dict:
+def quotes(request: Request) -> dict:
+    user = _user(request)
     _touch_watch()
     now = time.time()
     terminals = []
@@ -262,6 +582,9 @@ def quotes() -> dict:
                 continue
             fresh = now - float(snap.get("updated_at") or 0) <= QUOTES_STALE_SECONDS
             connected = bool(snap.get("connected")) and fresh
+            login = (snap.get("account") or {}).get("login")
+            if login is not None and not auth.allowed(user, login):
+                continue
             terminals.append(
                 {
                     "id": path.stem,
@@ -275,6 +598,12 @@ def quotes() -> dict:
                 }
             )
     return {"as_of": now, "terminals": terminals}
+
+
+@app.get("/sw.js")
+def service_worker() -> FileResponse:
+    """Shows notifications on phones (Android only shows them through a service worker)."""
+    return FileResponse(STATIC / "sw.js", media_type="text/javascript", headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/api/watchlist")
@@ -291,7 +620,9 @@ def change_watchlist(body: WatchlistOp) -> dict:
 
 
 @app.put("/api/notes/{login}/{position_id}")
-def save_note(login: int, position_id: int, body: NoteIn) -> dict:
+def save_note(login: int, position_id: int, body: NoteIn, request: Request) -> dict:
+    if not auth.allowed(_user(request), login):
+        raise HTTPException(status_code=403, detail="Not your account")
     if login <= 0 or position_id <= 0:
         raise HTTPException(status_code=400, detail="Invalid trade")
     return store.upsert(f"{login}:{position_id}", body.note, body.tags, body.rating)

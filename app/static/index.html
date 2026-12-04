@@ -35,25 +35,25 @@
       rel="icon"
       type="image/png"
       sizes="32x32"
-      href="/favicon-32.png?v=15"
+      href="/favicon-32.png?v=16"
     />
     <link
       rel="shortcut icon"
-      href="/favicon.ico?v=15"
+      href="/favicon.ico?v=16"
     />
     <link
       rel="apple-touch-icon"
       sizes="180x180"
-      href="/apple-touch-icon.png?v=15"
+      href="/apple-touch-icon.png?v=16"
     />
     <link
       rel="apple-touch-icon-precomposed"
       sizes="180x180"
-      href="/apple-touch-icon.png?v=15"
+      href="/apple-touch-icon.png?v=16"
     />
     <link
       rel="manifest"
-      href="/manifest.webmanifest?v=15"
+      href="/manifest.webmanifest?v=16"
     />
     <script>
       // Settings follow you between devices: the journal server keeps a copy of these keys. They are copied into
@@ -72,6 +72,11 @@
           'journal-watch-rate',
           'journal-watch-sort',
           'journal-port-currency',
+          'journal-review-chart',
+          'journal-mr-view',
+          'journal-mr-unit',
+          'journal-autolock',
+          'journal-bots-only',
         ];
         var synced = {};
         SYNC.forEach(function (key) {
@@ -97,6 +102,9 @@
           request.send();
           if (request.status === 200)
             serverValues = JSON.parse(request.responseText).values || {};
+          // Not signed in: keep the journal hidden until the PIN screen is up.
+          if (request.status === 401)
+            document.documentElement.dataset.auth = 'locked';
         } catch (error) {}
         // Changes not yet confirmed by the server survive a reload (and being offline) here.
         var PENDING = 'journal-sync-pending';
@@ -239,7 +247,7 @@
     </script>
     <link
       rel="stylesheet"
-      href="/styles.css?v=30"
+      href="/styles.css?v=41"
     />
   </head>
   <body>
@@ -293,6 +301,54 @@
             Connecting to terminals…
           </p>
         </div>
+        <div class="head-icons">
+          <div class="bell-wrap">
+            <button
+              type="button"
+              id="bell"
+              class="icon-link bell"
+              aria-label="Notifications"
+              title="Notifications"
+              aria-expanded="false"
+              aria-controls="bell-panel"
+            >
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M18 8a6 6 0 1 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" />
+                <path d="M13.73 21a2 2 0 0 1-3.46 0" /></svg
+              ><span
+                id="bell-count"
+                class="bell-count"
+                hidden
+              ></span>
+            </button>
+            <div
+              id="bell-panel"
+              class="bell-panel"
+              hidden
+            >
+              <div class="bell-head">
+                <strong>Notifications</strong>
+              </div>
+              <ol
+                id="bell-list"
+                class="bell-list"
+              ></ol>
+              <a
+                id="bell-foot"
+                class="bell-foot"
+                href="#settings-notify"
+                >Notification settings</a
+              >
+            </div>
+          </div>
         <a
           id="settings-link"
           class="icon-link"
@@ -317,10 +373,15 @@
               d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"
             /></svg
         ></a>
+        </div>
       </header>
 
       <div id="page-overview">
         <div class="page-bar">
+          <p
+            id="greeting"
+            class="greeting"
+          ></p>
           <span
             id="server-live"
             class="watch-live server-live"
@@ -426,7 +487,88 @@
           </div>
           <div class="dash-grid">
             <div class="dash-left">
+              <div class="mr-bar">
+                <p
+                  id="mr-month-note"
+                  class="mr-note"
+                ></p>
+                <div class="mr-controls">
+                  <div
+                    id="mr-unit"
+                    class="mr-unit"
+                    role="group"
+                    aria-label="Show as"
+                  >
+                    <button
+                      type="button"
+                      data-mr-unit="pct"
+                      aria-label="Percent"
+                    >
+                      %
+                    </button>
+                    <button
+                      type="button"
+                      data-mr-unit="money"
+                      aria-label="Money"
+                    >
+                      $
+                    </button>
+                  </div>
+                  <div
+                    id="mr-views"
+                    class="mr-views"
+                    role="group"
+                    aria-label="View"
+                  >
+                    <button
+                      type="button"
+                      data-mr-view="table"
+                    >
+                      Table
+                    </button>
+                    <button
+                      type="button"
+                      data-mr-view="chart"
+                    >
+                      Chart
+                    </button>
+                    <button
+                      type="button"
+                      data-mr-view="calendar"
+                    >
+                      Calendar
+                    </button>
+                    <button
+                      type="button"
+                      data-mr-view="summary"
+                    >
+                      Summary
+                    </button>
+                  </div>
+                  <select
+                    id="mr-select"
+                    class="mr-select"
+                    aria-label="View"
+                  >
+                    <option value="table">Table</option>
+                    <option value="chart">Chart</option>
+                    <option value="calendar">Calendar</option>
+                    <option value="summary">Summary</option>
+                  </select>
+                </div>
+              </div>
+              <div
+                id="mr-view"
+                class="mr-view"
+                data-anim
+                hidden
+              ></div>
               <div id="calendar"></div>
+              <p class="mr-legend">
+                <span><i class="pos"></i>Positive</span>
+                <span><i class="neg"></i>Negative</span>
+                <span><i class="none"></i>No activity</span>
+              </p>
               <article class="dash-card cumulative-card">
                 <div class="chart-heading">
                   <h3>Cumulative</h3>
@@ -442,7 +584,7 @@
                   </label>
                 </div>
                 <div class="chart-wrap">
-                  <div id="curve"></div>
+                  <div id="curve" data-anim></div>
                   <div
                     id="curve-tip"
                     class="chart-tip"
@@ -454,11 +596,11 @@
             <div class="dash-charts">
               <article class="dash-card">
                 <h3>Day by day</h3>
-                <div id="daily-bars"></div>
+                <div id="daily-bars" data-anim></div>
               </article>
               <article class="dash-card">
                 <h3>By symbol</h3>
-                <div id="symbol-bars"></div>
+                <div id="symbol-bars" data-anim></div>
               </article>
             </div>
           </div>
@@ -479,6 +621,18 @@
               </p>
             </div>
             <div class="review-controls">
+              <span class="bots-toggle"
+                ><span>Bots only</span
+                ><button
+                  type="button"
+                  class="toggle"
+                  role="switch"
+                  aria-checked="false"
+                  aria-label="Bots only: hide manual trades"
+                  title="Hide manual trades (magic number 0)"
+                  data-bots-toggle
+                ></button
+              ></span>
               <div
                 id="review-period"
                 class="switch"
@@ -549,18 +703,116 @@
             </div>
           </div>
           <article class="dash-card review-chart-card">
-            <h3>Growth and drawdown</h3>
+            <div class="review-chart-head">
+              <div>
+                <span
+                  id="review-view-label"
+                  class="review-view-label"
+                  >Growth</span
+                >
+                <strong
+                  id="review-headline"
+                  class="review-headline"
+                  >—</strong
+                >
+              </div>
+              <div
+                id="review-views"
+                class="review-views"
+                role="group"
+                aria-label="Chart"
+              >
+                <button
+                  type="button"
+                  data-view="growth"
+                  aria-pressed="true"
+                >
+                  <svg
+                    viewBox="0 0 16 16"
+                    aria-hidden="true"
+                  >
+                    <path d="M2 12l4-4 3 3 5-6" />
+                    <path d="M10 5h4v4" /></svg
+                  >Growth
+                </button>
+                <button
+                  type="button"
+                  data-view="balance"
+                >
+                  <svg
+                    viewBox="0 0 16 16"
+                    aria-hidden="true"
+                  >
+                    <rect
+                      x="2"
+                      y="4"
+                      width="12"
+                      height="9"
+                      rx="2"
+                    />
+                    <path d="M10 8.5h4" /></svg
+                  >Balance
+                </button>
+                <button
+                  type="button"
+                  data-view="profit"
+                >
+                  <svg
+                    viewBox="0 0 16 16"
+                    aria-hidden="true"
+                  >
+                    <path d="M8 2v12" />
+                    <path d="M11 5H6.5a2 2 0 000 4h3a2 2 0 010 4H5" /></svg
+                  >Profit
+                </button>
+                <button
+                  type="button"
+                  data-view="trades"
+                >
+                  <svg
+                    viewBox="0 0 16 16"
+                    aria-hidden="true"
+                  >
+                    <path d="M2 8h12" />
+                    <circle
+                      cx="8"
+                      cy="8"
+                      r="2.2"
+                    /></svg
+                  >Growth by trade
+                </button>
+                <button
+                  type="button"
+                  data-view="drawdown"
+                >
+                  <svg
+                    viewBox="0 0 16 16"
+                    aria-hidden="true"
+                  >
+                    <path d="M3 3v6M7 3v9M11 3v4" /></svg
+                  >Drawdown
+                </button>
+              </div>
+            </div>
             <div class="chart-wrap">
-              <div id="growth-chart"></div>
+              <div id="growth-chart" data-anim></div>
               <div
                 id="chart-tip"
                 class="chart-tip"
                 hidden
               ></div>
             </div>
-            <p class="legend">
-              <i class="swatch growth"></i> Growth
-              <i class="swatch drawdown"></i> Drawdown from peak
+            <p
+              id="review-legend"
+              class="review-legend"
+            >
+              <span
+                ><i class="line"></i
+                ><b id="review-legend-line">End-of-day value</b></span
+              >
+              <span id="review-legend-bar"
+                ><i class="bar"></i>Lots traded</span
+              >
             </p>
           </article>
           <div
@@ -723,56 +975,70 @@
                 Closed-trade P/L for the selected account, in your local time.
               </p>
             </div>
-            <span
-              id="insights-count"
-              class="sub"
-            ></span>
+            <div class="insights-tools">
+              <span class="bots-toggle"
+                ><span>Bots only</span
+                ><button
+                  type="button"
+                  class="toggle"
+                  role="switch"
+                  aria-checked="false"
+                  aria-label="Bots only: hide manual trades"
+                  title="Hide manual trades (magic number 0)"
+                  data-bots-toggle
+                ></button
+              ></span>
+              <span
+                id="insights-count"
+                class="sub"
+              ></span>
+            </div>
           </div>
           <div class="insights-grid">
             <article class="insight-card">
               <h3>Profit / Loss by Day of Week</h3>
-              <div id="weekday-insight"></div>
+              <div id="weekday-insight" data-anim></div>
             </article>
             <article class="insight-card">
               <h3>Profit / Loss by Trading Session</h3>
-              <div id="session-insight"></div>
+              <div id="session-insight" data-anim></div>
             </article>
             <article class="insight-card insight-wide">
               <h3>Profit / Loss by Time of Day</h3>
               <p class="sub">By entry time.</p>
-              <div id="time-insight"></div>
+              <div id="time-insight" data-anim></div>
             </article>
             <article class="insight-card">
               <h3>Long vs Short</h3>
-              <div id="side-insight"></div>
+              <div id="side-insight" data-anim></div>
             </article>
             <article class="insight-card">
               <h3>Hold Time</h3>
-              <div id="hold-insight"></div>
+              <div id="hold-insight" data-anim></div>
             </article>
             <article class="insight-card">
               <h3>Streaks</h3>
-              <div id="streak-insight"></div>
+              <div id="streak-insight" data-anim></div>
             </article>
             <article class="insight-card">
               <h3>Lot Size</h3>
-              <div id="lot-insight"></div>
+              <div id="lot-insight" data-anim></div>
             </article>
             <article class="insight-card insight-wide">
               <h3>Edge by Symbol</h3>
-              <div id="edge-insight"></div>
+              <div id="edge-insight" data-anim></div>
             </article>
             <article class="insight-card">
               <h3>Trades per Day</h3>
-              <div id="pace-insight"></div>
+              <div id="pace-insight" data-anim></div>
             </article>
             <article class="insight-card">
               <h3>Costs</h3>
-              <div id="cost-insight"></div>
+              <div id="cost-insight" data-anim></div>
             </article>
             <article class="insight-card insight-wide">
               <h3>Best and Worst Trades</h3>
-              <div id="extreme-insight"></div>
+              <div id="extreme-insight" data-anim></div>
             </article>
           </div>
         </section>
@@ -1188,7 +1454,7 @@
               </div>
               <div class="chart-wrap">
                 <div
-                  id="port-chart"
+                  id="port-chart" data-anim
                   class="port-chart"
                 ></div>
                 <div
@@ -1209,7 +1475,7 @@
               ><span>Share</span><span></span>
             </div>
             <div
-              id="port-positions"
+              id="port-positions" data-anim
               class="port-list"
               role="list"
             ></div>
@@ -1283,6 +1549,376 @@
           ></button>
         </div>
         <section class="settings-page">
+          <div>
+            <h2>Your Account</h2>
+            <p class="sub">
+              Signed in as <strong id="me-name"></strong
+              ><span id="me-role"></span>
+            </p>
+          </div>
+          <div class="settings-row">
+            <label for="me-name-input"
+              >Name<small>Used in your greeting</small></label
+            >
+            <form
+              id="me-name-form"
+              class="inline-form"
+            >
+              <input
+                id="me-name-input"
+                maxlength="40"
+                autocomplete="off"
+              />
+              <button type="submit">Save</button>
+            </form>
+          </div>
+          <div class="settings-row">
+            <span
+              >PIN<small>Change the PIN you sign in with</small></span
+            >
+            <form
+              id="pin-form"
+              class="inline-form"
+            >
+              <input
+                id="pin-current"
+                type="password"
+                inputmode="numeric"
+                autocomplete="current-password"
+                placeholder="Current"
+                maxlength="8"
+              />
+              <input
+                id="pin-new"
+                type="password"
+                inputmode="numeric"
+                autocomplete="new-password"
+                placeholder="New"
+                maxlength="8"
+              />
+              <button type="submit">Change</button>
+            </form>
+          </div>
+          <div class="settings-row">
+            <label for="autolock"
+              >Auto-lock<small
+                >Ask for your PIN again after this long without use</small
+              ></label
+            >
+            <select id="autolock">
+              <option value="5">After 5 minutes</option>
+              <option value="15">After 15 minutes</option>
+              <option value="30">After 30 minutes</option>
+              <option value="60">After 1 hour</option>
+              <option value="240">After 4 hours</option>
+              <option value="0">Never</option>
+            </select>
+          </div>
+          <div class="settings-row">
+            <span
+              >This device<small>Lock now, or sign out to switch user</small></span
+            >
+            <div class="inline-form">
+              <button
+                type="button"
+                id="lock-now"
+                class="ghost"
+              >
+                Lock
+              </button>
+              <button
+                type="button"
+                id="sign-out"
+                class="ghost"
+              >
+                Sign out
+              </button>
+            </div>
+          </div>
+          <p
+            id="me-msg"
+            class="form-msg"
+            role="status"
+          ></p>
+          <div
+            id="network-section"
+            hidden
+          >
+            <div class="settings-divider"></div>
+            <div>
+              <h2>Open on Other Devices</h2>
+              <p class="sub">Private links that only your own devices can open.</p>
+            </div>
+            <ul
+              id="network-list"
+              class="network-list"
+            ></ul>
+          </div>
+          <div
+            id="users-section"
+            hidden
+          >
+            <div class="settings-divider"></div>
+            <div>
+              <h2>Users</h2>
+              <p class="sub">
+                Who can sign in, and which trading accounts each person sees.
+              </p>
+            </div>
+            <ul
+              id="users-list"
+              class="users-list"
+            ></ul>
+            <form
+              id="user-form"
+              class="user-form"
+              hidden
+            >
+              <h3 id="user-form-title">Add user</h3>
+              <div class="user-form-grid">
+                <label
+                  >Name<input
+                    id="uf-name"
+                    maxlength="40"
+                    autocomplete="off"
+                /></label>
+                <label
+                  ><span id="uf-pin-label">PIN</span
+                  ><input
+                    id="uf-pin"
+                    type="password"
+                    inputmode="numeric"
+                    autocomplete="new-password"
+                    maxlength="8"
+                    placeholder="4–8 digits"
+                /></label>
+              </div>
+              <label class="check"
+                ><input
+                  type="checkbox"
+                  id="uf-admin"
+                />Admin (sees everything and manages users)</label
+              >
+              <label class="check"
+                ><input
+                  type="checkbox"
+                  id="uf-portfolio"
+                  checked
+                />Can see the Portfolio</label
+              >
+              <fieldset
+                id="uf-accounts"
+                class="uf-accounts"
+              >
+                <legend>Trading accounts</legend>
+                <label class="check"
+                  ><input
+                    type="checkbox"
+                    id="uf-all"
+                    checked
+                  />All accounts, including future ones</label
+                >
+                <div id="uf-account-list"></div>
+              </fieldset>
+              <p
+                id="uf-msg"
+                class="form-msg"
+                role="status"
+              ></p>
+              <div class="inline-form">
+                <button type="submit">Save user</button>
+                <button
+                  type="button"
+                  id="uf-cancel"
+                  class="ghost"
+                >
+                  Cancel
+                </button>
+              </div>
+            </form>
+            <button
+              type="button"
+              id="user-add"
+              class="ghost add-user"
+            >
+              + Add user
+            </button>
+          </div>
+          <div class="settings-divider"></div>
+          <div id="settings-notify">
+            <h2>Notifications</h2>
+            <p class="sub">A message each time a closed trade changes your balance.</p>
+          </div>
+          <div class="settings-row">
+            <span
+              >Closed trades<small
+                >Result and your new balance, in the bell at the top</small
+              ></span
+            >
+            <button
+              type="button"
+              id="nt-closed"
+              class="toggle"
+              role="switch"
+              aria-checked="true"
+            ></button>
+          </div>
+          <div class="settings-row">
+            <span
+              >On this device<small id="nt-device-note"
+                >Pop-up notifications while the Journal is open</small
+              ></span
+            >
+            <button
+              type="button"
+              id="nt-device"
+              class="toggle"
+              role="switch"
+              aria-checked="false"
+            ></button>
+          </div>
+          <div class="settings-row">
+            <span
+              >Phone push<small
+                >Through the free ntfy app, even when the Journal is
+                closed</small
+              ></span
+            >
+            <button
+              type="button"
+              id="nt-ntfy"
+              class="toggle"
+              role="switch"
+              aria-checked="false"
+            ></button>
+          </div>
+          <div
+            id="nt-ntfy-help"
+            class="ntfy-help"
+            hidden
+          >
+            <ol>
+              <li>
+                Install <strong>ntfy</strong> from the App Store or Google
+                Play.
+              </li>
+              <li>
+                Tap <strong>+</strong> and subscribe to this topic:
+                <code id="nt-topic"></code>
+                <button
+                  type="button"
+                  id="nt-copy"
+                  class="ghost small"
+                >
+                  Copy
+                </button>
+              </li>
+              <li>
+                <button
+                  type="button"
+                  id="nt-test"
+                  class="ghost small"
+                >
+                  Send a test
+                </button>
+                <span
+                  id="nt-msg"
+                  class="form-msg"
+                  role="status"
+                ></span>
+              </li>
+            </ol>
+            <p class="sub">
+              Keep the topic private: anyone who knows it can read these
+              messages.
+              <button
+                type="button"
+                id="nt-new"
+                class="linkish"
+              >
+                Make a new topic
+              </button>
+            </p>
+          </div>
+          <div class="settings-row">
+            <span
+              >Telegram<small id="tg-note"
+                >Messages from your own Telegram bot</small
+              ></span
+            >
+            <button
+              type="button"
+              id="tg-toggle"
+              class="toggle"
+              role="switch"
+              aria-checked="false"
+            ></button>
+          </div>
+          <div
+            id="tg-help"
+            class="ntfy-help"
+            hidden
+          >
+            <ol>
+              <li>
+                In Telegram, open <strong>@BotFather</strong>, send
+                <code>/newbot</code> and follow the steps. It gives you a bot
+                token.
+              </li>
+              <li>
+                Paste the token here:
+                <form
+                  id="tg-form"
+                  class="inline-form tg-form"
+                >
+                  <input
+                    id="tg-token"
+                    type="password"
+                    autocomplete="off"
+                    spellcheck="false"
+                    placeholder="123456789:ABC…"
+                  />
+                  <button type="submit">Save</button>
+                </form>
+              </li>
+              <li>
+                Open <strong id="tg-bot">your bot</strong> in Telegram and press
+                <strong>Start</strong>, then
+                <button
+                  type="button"
+                  id="tg-connect"
+                  class="ghost small"
+                >
+                  Connect
+                </button>
+              </li>
+              <li>
+                <button
+                  type="button"
+                  id="tg-test"
+                  class="ghost small"
+                >
+                  Send a test
+                </button>
+                <span
+                  id="tg-msg"
+                  class="form-msg"
+                  role="status"
+                ></span>
+              </li>
+            </ol>
+            <p class="sub">
+              The token stays on this PC.
+              <button
+                type="button"
+                id="tg-forget"
+                class="linkish"
+              >
+                Disconnect and forget the bot
+              </button>
+            </p>
+          </div>
+          <div class="settings-divider"></div>
           <div>
             <h2>Trading Accounts & Terminals</h2>
             <p class="sub">Detected MetaTrader 5 terminals.</p>
@@ -1502,6 +2138,6 @@
         </section>
       </div>
     </div>
-    <script src="/app.js?v=41"></script>
+    <script src="/app.js?v=54"></script>
   </body>
 </html>

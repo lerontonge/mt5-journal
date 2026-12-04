@@ -24,6 +24,8 @@ import urllib.request
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
+from app import tls
+
 USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
 TIMEOUT = 6.0
 MAX_BYTES = 2_000_000
@@ -48,7 +50,7 @@ class Quote:
 
 def http_get(url: str, timeout: float = TIMEOUT) -> str:
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json,text/plain,*/*"})
-    with urllib.request.urlopen(request, timeout=timeout) as response:
+    with urllib.request.urlopen(request, timeout=timeout, context=tls.context()) as response:
         return response.read(MAX_BYTES).decode("utf-8", "replace")
 
 
