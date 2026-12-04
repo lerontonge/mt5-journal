@@ -1363,7 +1363,13 @@ html[data-theme="amoled"] .mr-sum b.gain { text-shadow: 0 0 14px color-mix(in sr
   .mr-sum b { font-size: 18px; }
   .mr-sum small { font-size: 10px; }
   .cal.cal-weeks { grid-template-columns: repeat(7, minmax(0, 1fr)); }
-  .cal-weeks .wk, .cal-weeks .wk-cell { display: none; }
+  /* each week's result as a slim full-width strip under its row */
+  .cal-weeks .wk { display: none; }
+  .cal-weeks .wk-cell { grid-column: 1 / -1; flex-direction: row; justify-content: space-between; gap: 8px; min-height: 0; padding: 4px 10px; border-radius: 8px; }
+  .cal-weeks .wk-cell span { font-size: 10px; }
+  .cal-weeks .wk-cell b { font-size: 13px; margin-left: auto; }
+  .cal-weeks .wk-cell small { order: -1; display: none; }
+  .cal-weeks .wk-cell:not(.gain):not(.loss) { background: transparent; border-color: transparent; padding-top: 2px; padding-bottom: 2px; opacity: .7; }
   button.day .w { display: none; }
 }
 
