@@ -1516,3 +1516,5 @@ html[data-mode="light"] #review-stats .fx-label, html[data-mode="light"] #review
 .tg-form { justify-content: flex-start; margin-top: 8px; }
 .tg-form input { width: min(320px, 100%); }
 @media (max-width: 720px) { .server-live .live-up { display: none; } }
+/* Keep the daily break striped in every theme (AMOLED colours each bar solid with a glow). */
+html .session-track .session-bar.brk { background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--loss) 75%, transparent) 0 2px, transparent 2px 5px) !important; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--loss) 60%, transparent) !important; }
