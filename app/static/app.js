@@ -1524,6 +1524,11 @@ function renderDashboard() {
   renderDayChip();
 }
 
+// From this day on there is no Saturday trading: a Saturday with nothing on it is shown as a day off.
+const NO_SATURDAYS_FROM = "2026-12-05";
+function saturdayOff(day) {
+  return day.count === 0 && day.key >= NO_SATURDAYS_FROM && new Date(`${day.key}T12:00:00`).getDay() === 6;
+}
 function calendarHtml(days, returns = new Map()) {
   const headers = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
     .map((name) => `<div class="dow">${name}</div>`)
@@ -1544,12 +1549,12 @@ function calendarHtml(days, returns = new Map()) {
       const value = metric(day);
       const alpha = traded ? (0.2 + 0.46 * (Math.abs(value) / maxAbs)).toFixed(2) : "0";
       const flat = pct ? Math.abs(value) < 0.005 : Math.abs(value) < 0.005;
-      const classes = ["day", traded && !flat ? tone(value) : "", day.key === today ? "today" : "", day.key === filters.day ? "selected" : ""].filter(Boolean).join(" ");
+      const classes = ["day", traded && !flat ? tone(value) : "", saturdayOff(day) ? "off" : "", day.key === today ? "today" : "", day.key === filters.day ? "selected" : ""].filter(Boolean).join(" ");
       const shown = pct ? mrPct(value) : amount("calendar", day.net);
       const profit = traded
         ? `<span class="p ${flat ? "" : tone(value)}">${esc(shown)}</span>`
         : "";
-      const spoken = traded ? `${day.key} ${pct ? shown : isHidden("calendar") ? "amount hidden" : money(day.net)}` : day.key;
+      const spoken = traded ? `${day.key} ${pct ? shown : isHidden("calendar") ? "amount hidden" : money(day.net)}` : saturdayOff(day) ? `${day.key} no trading` : day.key;
       html += `<button type="button" class="${classes}" data-day="${day.key}" style="--a:${alpha}" aria-label="${esc(spoken)}" ${traded ? "" : "disabled"}><span class="d">${day.day}</span>${profit}</button>`;
     }
     const inWeek = week.filter(Boolean).map((day) => returns.get(day.key)).filter(Boolean);
@@ -2205,7 +2210,8 @@ function renderInsights() {
     const session=sessions.find(row=>row.label===sessionForTrade(trade.open_time||trade.close_time));session.net+=Number(trade.net||0);session.count++;
     const hour=new Date(trade.open_time*1000).getHours();const bucket=buckets[Math.min(5,Math.floor(hour/4))];bucket.net+=Number(trade.net||0);bucket.count++;
   }
-  paintChart($("weekday-insight"), insightBarChart(weekdays));
+  // Weekends only appear when trades actually closed then (past Saturdays stay; there's no Saturday trading from Dec 5, 2026).
+  paintChart($("weekday-insight"), insightBarChart(weekdays.filter((row, i) => (i !== 0 && i !== 6) || row.count)));
   paintChart($("session-insight"), insightBarChart(sessions));
   paintChart($("time-insight"), insightBarChart(buckets));
   renderMoreInsights(closed);
