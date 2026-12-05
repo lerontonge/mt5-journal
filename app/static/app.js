@@ -4262,7 +4262,10 @@ function showLock(info) {
         sessionStorage.setItem("journal-greet", "1");
         sessionStorage.removeItem("journal-opened");
       } catch (error) {}
-      box.classList.add("leaving");
+      $("lock-sub").textContent = "Loading your journal…";
+      $("lock-msg").textContent = "";
+      ["lock-users", "lock-name", "lock-pin", "lock-dots", "lock-keypad", "lock-next"].forEach((id) => { const el = $(id); if (el) el.hidden = true; });
+      $("lock-form").insertAdjacentHTML("beforeend", '<div class="boot-bar"><i></i></div>');
       location.reload();
     } catch (error) {
       busy = false;
@@ -4294,18 +4297,31 @@ function showLock(info) {
   focus();
 }
 
-function showGreeting() {
+// Loading screen → greeting (right after you sign in) → the journal, already filled in.
+function reveal() {
   let greet = false;
   try { greet = sessionStorage.getItem("journal-greet") === "1"; sessionStorage.removeItem("journal-greet"); } catch (error) {}
-  if (!greet || !me) return;
+  const show = () => {
+    document.documentElement.dataset.auth = "ok";
+    requestAnimationFrame(() => { try { replayCharts(pageName()); } catch (error) {} });
+  };
+  if (!greet || !me) { show(); return; }
   const splash = document.createElement("div");
   splash.className = "greet-splash";
   splash.setAttribute("role", "status");
   splash.innerHTML = `<p>${esc(greetingFor())},</p><strong>${esc(firstName(me.name))}</strong>`;
   document.body.appendChild(splash);
-  splash.addEventListener("click", () => splash.remove());
-  setTimeout(() => splash.classList.add("out"), 1700);
-  setTimeout(() => splash.remove(), 2400);
+  document.documentElement.dataset.auth = "greet"; // the journal stays hidden behind the greeting
+  let done = false;
+  const finish = () => {
+    if (done) return;
+    done = true;
+    show();
+    splash.classList.add("out");
+    setTimeout(() => splash.remove(), 650);
+  };
+  splash.addEventListener("click", finish);
+  setTimeout(finish, 1700);
 }
 
 function renderGreeting() {
@@ -4819,7 +4835,7 @@ async function startJournal() {
   }
   if (!info.user) { showLock(info); return; }
   me = info.user;
-  document.documentElement.dataset.auth = "ok";
+  document.documentElement.dataset.auth = "loading"; // the loading screen stays up until the first data is drawn
   applyAccess();
   bind();
   bindBell();
@@ -4835,9 +4851,11 @@ async function startJournal() {
   loadNetwork();
   loadTelegram();
   loadFriday(true);
-  showGreeting();
-  refresh();
   renderSessionClocks();
+  // Wait for the first data (and the fonts) before showing anything, so the page appears once, complete.
+  const ready = Promise.all([refresh(), document.fonts ? document.fonts.ready.catch(() => {}) : null]);
+  await Promise.race([ready, new Promise((resolve) => setTimeout(resolve, 10000))]);
+  reveal();
   setInterval(renderSessionClocks, 1000);
   setInterval(refresh, 3000);
   setInterval(renderServerLive, 5000);

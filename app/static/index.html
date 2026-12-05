@@ -100,8 +100,11 @@
           var request = new XMLHttpRequest();
           request.open('GET', '/api/settings', false); // before the first paint, so the right theme draws first time
           request.send();
-          if (request.status === 200)
+          if (request.status === 200) {
             serverValues = JSON.parse(request.responseText).values || {};
+            // Signed in: show the loading screen until the journal has its data.
+            document.documentElement.dataset.auth = 'loading';
+          }
           // Not signed in: keep the journal hidden until the PIN screen is up.
           if (request.status === 401)
             document.documentElement.dataset.auth = 'locked';
@@ -247,10 +250,25 @@
     </script>
     <link
       rel="stylesheet"
-      href="/styles.css?v=45"
+      href="/styles.css?v=46"
     />
   </head>
   <body>
+    <div
+      id="boot"
+      class="boot"
+      role="status"
+      aria-live="polite"
+    >
+      <img
+        src="/icon-192.png?v=16"
+        alt=""
+        width="64"
+        height="64"
+      />
+      <div class="boot-bar"><i></i></div>
+      <p>Loading your journal…</p>
+    </div>
     <div class="wrap">
       <header>
         <div class="head-main">
@@ -2194,6 +2212,6 @@
         </section>
       </div>
     </div>
-    <script src="/app.js?v=56"></script>
+    <script src="/app.js?v=57"></script>
   </body>
 </html>

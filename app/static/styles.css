@@ -1543,3 +1543,14 @@ button.danger-solid { background: var(--loss); border-color: var(--loss); color:
 .fr-last { margin: 8px 0 0; }
 #fr-time { width: 120px; }
 @media (max-width: 560px) { .fr-list li { grid-template-columns: minmax(0, 1fr) auto; } .fr-list li button { width: 100%; } }
+/* Loading screen: shown while signed in and the first data is on its way */
+.boot { display: none; position: fixed; inset: 0; z-index: 95; flex-direction: column; align-items: center; justify-content: center; gap: 18px; background: var(--bg); color: var(--muted); font-size: 14px; }
+.boot img { width: 64px; height: 64px; border-radius: 18px; box-shadow: 0 10px 30px rgba(0,0,0,.35); }
+.boot p { margin: 0; }
+html[data-auth="loading"] .boot { display: flex; }
+html[data-auth="loading"] .wrap, html[data-auth="greet"] .wrap { visibility: hidden; }
+.boot-bar { width: 160px; height: 3px; border-radius: 3px; background: color-mix(in srgb, var(--muted) 25%, transparent); overflow: hidden; margin: 6px auto 0; }
+.boot-bar i { display: block; width: 40%; height: 100%; border-radius: 3px; background: var(--brass); animation: bootSlide 1.1s ease-in-out infinite; }
+@keyframes bootSlide { 0% { transform: translateX(-100%); } 100% { transform: translateX(250%); } }
+.greet-splash { z-index: 96; }
+@media (prefers-reduced-motion: reduce) { .boot-bar i { animation-duration: 3s; } }
