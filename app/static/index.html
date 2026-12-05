@@ -247,7 +247,7 @@
     </script>
     <link
       rel="stylesheet"
-      href="/styles.css?v=44"
+      href="/styles.css?v=45"
     />
   </head>
   <body>
@@ -419,6 +419,12 @@
             data-eye-page="overview"
           ></button>
         </div>
+        <section
+          id="friday-card"
+          class="friday-card"
+          aria-live="polite"
+          hidden
+        ></section>
         <section
           id="metrics"
           class="metrics"
@@ -1744,6 +1750,56 @@
               + Add user
             </button>
           </div>
+          <div
+            id="friday-section"
+            hidden
+          >
+            <div class="settings-divider"></div>
+            <div>
+              <h2>Friday Close-out</h2>
+              <p class="sub">
+                Before the weekend: delete pending orders and close trades in
+                profit. Trades in a loss wait for your OK.
+              </p>
+            </div>
+            <div class="settings-row">
+              <span
+                >Run every Friday<small id="fr-note"
+                  >Off</small
+                ></span
+              >
+              <button
+                type="button"
+                id="fr-toggle"
+                class="toggle"
+                role="switch"
+                aria-checked="false"
+              ></button>
+            </div>
+            <div class="settings-row">
+              <label for="fr-time"
+                >Time (New York)<small
+                  >The weekend pause closes MetaTrader at 16:50</small
+                ></label
+              >
+              <input
+                id="fr-time"
+                type="time"
+                min="12:00"
+                max="16:59"
+                step="60"
+              />
+            </div>
+            <p
+              id="fr-last"
+              class="sub fr-last"
+            ></p>
+            <p
+              id="fr-msg"
+              class="form-msg"
+              role="status"
+            ></p>
+          </div>
           <div class="settings-divider"></div>
           <div id="settings-notify">
             <h2>Notifications</h2>
@@ -2138,6 +2194,6 @@
         </section>
       </div>
     </div>
-    <script src="/app.js?v=55"></script>
+    <script src="/app.js?v=56"></script>
   </body>
 </html>

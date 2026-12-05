@@ -15,6 +15,7 @@ from pathlib import Path
 
 from app.quotes import QuoteBoard, watch_symbols
 from app.procs import terminal_running
+from app.trading import commands_dir, process_commands
 from app.watchlist import load as load_watchlist
 
 LOOKBACK_DAYS = 365 * 5
@@ -96,6 +97,7 @@ def run(terminal_path: str, snap_path: Path, label: str, quotes_path: Path | Non
     connected = False
     board = QuoteBoard(mt5) if quotes_path is not None else None
     heartbeat = quotes_path.parent / ".watching" if quotes_path is not None else None
+    command_folder = commands_dir(snap_path)
 
     while True:
         error = None
@@ -142,6 +144,13 @@ def run(terminal_path: str, snap_path: Path, label: str, quotes_path: Path | Non
                     _payload(label, terminal_path, True, error, _pick(info, ACCOUNT_FIELDS), positions, deals),
                 )
                 last_snapshot = now
+
+            # Orders the journal asked for (Friday close-out); they run here because this process holds the terminal.
+            try:
+                if process_commands(mt5, command_folder):
+                    last_history = 0.0  # show the result right away
+            except Exception as exc:
+                print(f"commands: {exc}", file=sys.stderr)
 
             watching = False
             if board is not None:

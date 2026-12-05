@@ -1526,3 +1526,20 @@ html[data-mode="light"] #review-stats .fx-label, html[data-mode="light"] #review
 html .session-track .session-bar.brk { background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--loss) 75%, transparent) 0 2px, transparent 2px 5px) !important; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--loss) 60%, transparent) !important; }
 /* Saturdays from Dec 5, 2026: no trading, shown as a day off */
 #calendar button.day.off { background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--line) 70%, transparent) 0 2px, transparent 2px 7px), var(--paper); opacity: .55; }
+/* Friday close-out */
+#friday-card[hidden], #friday-section[hidden] { display: none !important; }
+.friday-card { margin: 0 0 16px; padding: 14px 16px; border: 1px solid color-mix(in srgb, var(--loss) 45%, var(--line)); border-radius: 14px; background: color-mix(in srgb, var(--loss) 7%, var(--paper)); }
+.fr-head { display: flex; gap: 12px; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; }
+.fr-head h3 { margin: 0 0 2px; font-size: 16px; }
+.fr-head .sub { margin: 0; }
+.fr-all { display: flex; gap: 8px; }
+.fr-list { list-style: none; margin: 10px 0 0; padding: 0; }
+.fr-list li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; gap: 10px; align-items: center; padding: 9px 0; border-top: 1px solid var(--line); }
+.fr-sym { display: flex; flex-direction: column; min-width: 0; }
+.fr-sym small { color: var(--muted); font-size: 12px; }
+.fr-list b { font-variant-numeric: tabular-nums; }
+.fr-list b.loss { color: var(--loss); } .fr-list b.gain { color: var(--gain); }
+button.danger-solid { background: var(--loss); border-color: var(--loss); color: #fff; }
+.fr-last { margin: 8px 0 0; }
+#fr-time { width: 120px; }
+@media (max-width: 560px) { .fr-list li { grid-template-columns: minmax(0, 1fr) auto; } .fr-list li button { width: 100%; } }

@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from app.archive import Archive
 from app import auth, network, tls
+from app.friday import FridayCloseout
 from app.notify import NotifyStore, Watcher, send_ntfy, send_telegram, link_telegram, TELEGRAM_TOKEN
 from app.book import build_state
 from app.discovery import discover
@@ -169,6 +170,7 @@ def startup() -> None:
     supervisor = Supervisor()
     supervisor.start()
     watcher.start()  # notifications for closed trades
+    friday.start()  # Friday close-out (off until switched on in Settings)
     weekend.start(ROOT)  # closes MetaTrader for the weekend and reopens it after (mt5-weekend.ps1)
     network.start(app, DATA)  # links through Tailscale and NetBird
 
@@ -543,6 +545,58 @@ def _full_state() -> dict:
 
 
 watcher = Watcher(notes_store, users, _full_state, DATA / "notify-seen.json")
+friday = FridayCloseout(DATA, _snapshots, notes_store, watcher)
+
+
+class FridayIn(BaseModel):
+    enabled: bool | None = None
+    time: str | None = None
+
+
+class TicketsIn(BaseModel):
+    tickets: list[int] | None = None
+
+
+def _friday_view(user: dict) -> dict:
+    status = friday.status()
+    status["pending"] = [p for p in status["pending"] if auth.allowed(user, p["login"])]
+    status["can_edit"] = bool(user.get("admin"))
+    return status
+
+
+@app.get("/api/friday")
+def get_friday(request: Request) -> dict:
+    return _friday_view(_user(request))
+
+
+@app.put("/api/friday")
+def put_friday(body: FridayIn, request: Request) -> dict:
+    user = _user(request)
+    if not user.get("admin"):
+        raise HTTPException(status_code=403, detail="Only an admin can change the Friday close-out")
+    try:
+        friday.set_config(body.enabled, body.time)
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error))
+    return _friday_view(user)
+
+
+@app.post("/api/friday/close")
+def friday_close(body: TicketsIn, request: Request) -> dict:
+    """You approved closing losing positions left open by the Friday close-out."""
+    user = _user(request)
+    try:
+        result = friday.close_pending(lambda login: auth.allowed(user, login), body.tickets)
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error))
+    return {"results": result["results"], **_friday_view(user)}
+
+
+@app.post("/api/friday/keep")
+def friday_keep(body: TicketsIn, request: Request) -> dict:
+    user = _user(request)
+    friday.keep_pending(lambda login: auth.allowed(user, login), body.tickets)
+    return _friday_view(user)
 
 
 @app.get("/api/state")

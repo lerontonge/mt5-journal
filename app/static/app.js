@@ -524,7 +524,7 @@ function showPage(name) {
     renderEditor();
   }
   if (insights) renderInsights();
-  if (settings) { renderMe(); loadUsers(); loadNotifySettings(); loadNetwork(); loadTelegram(); }
+  if (settings) { renderMe(); loadUsers(); loadNotifySettings(); loadNetwork(); loadTelegram(); loadFriday(true); }
   requestAnimationFrame(() => replayCharts($(`page-${name}`)));
   if (settings) renderTerminals();
   if (watchlist) startWatch();
@@ -2441,6 +2441,8 @@ async function refresh() {
     renderWatchlist();
     renderPortTrading();
     renderBell();
+    loadFriday(false);
+    renderFriday();
   } catch (error) {
     server.lastFail = Date.now();
     renderServerLive();
@@ -4711,6 +4713,101 @@ document.addEventListener("click", (event) => {
   if (button) setBotsOnly(!botsOnly);
 });
 
+// ---------------------------------------------------------------------------------------------
+// Friday close-out: the setting (admins), and approving losing trades it left open (Overview card).
+// ---------------------------------------------------------------------------------------------
+let fridayState = null;
+let fridayBusy = false;
+let fridayLoaded = 0;
+
+function nyLabel(hhmm) {
+  const [h, m] = String(hhmm || "16:40").split(":").map(Number);
+  return `${((h + 11) % 12) + 1}:${String(m).padStart(2, "0")} ${h < 12 ? "AM" : "PM"} New York`;
+}
+
+async function loadFriday(force) {
+  if (!force && Date.now() - fridayLoaded < 30000) return;
+  fridayLoaded = Date.now();
+  try { fridayState = await api("GET", "/api/friday"); renderFriday(); } catch (error) {}
+}
+
+function fridayLive(item) {
+  const trade = state && state.trades.find((row) => row.status === "open" && Number(row.login) === Number(item.login) && Number(row.position_id) === Number(item.position_id));
+  return trade ? Number(trade.net) : Number(item.profit);
+}
+
+function renderFriday() {
+  if (!fridayState) return;
+  const f = fridayState;
+  // Settings
+  $("friday-section").hidden = !f.can_edit;
+  setToggle("fr-toggle", f.enabled);
+  if (document.activeElement !== $("fr-time")) $("fr-time").value = f.time;
+  $("fr-note").textContent = f.enabled ? `On · Fridays at ${nyLabel(f.time)}` : "Off";
+  const r = f.report;
+  $("fr-last").textContent = r
+    ? `Last run ${new Date(r.at * 1000).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}: ${r.removed} order${r.removed === 1 ? "" : "s"} deleted, ${r.closed} trade${r.closed === 1 ? "" : "s"} closed (${r.closed_net < 0 ? "−" : "+"}$${Math.abs(r.closed_net).toFixed(2)})${r.errors && r.errors.length ? ` · problems: ${r.errors.join("; ")}` : ""}`
+    : "Hasn't run yet.";
+  // Overview card
+  const card = $("friday-card");
+  const pending = f.pending || [];
+  card.hidden = !pending.length;
+  if (!pending.length) { card.innerHTML = ""; return; }
+  const rows = pending.map((item) => {
+    const live = fridayLive(item);
+    return `<li>
+      <span class="fr-sym"><strong>${esc(item.symbol)}</strong><small>${esc(item.side)} ${esc(item.volume)} · ${esc(item.login)}</small></span>
+      <b class="${tone(live)}">${esc(amount("trades", live))}</b>
+      <button type="button" class="small danger-solid" data-fr-close="${item.ticket}" ${fridayBusy ? "disabled" : ""}>Close</button>
+      <button type="button" class="ghost small" data-fr-keep="${item.ticket}" ${fridayBusy ? "disabled" : ""}>Keep open</button>
+    </li>`;
+  }).join("");
+  card.innerHTML = `
+    <div class="fr-head">
+      <div><h3>Friday close-out</h3><p class="sub">${pending.length} trade${pending.length === 1 ? " is" : "s are"} in a loss. Close ${pending.length === 1 ? "it" : "them"} before the weekend, or keep ${pending.length === 1 ? "it" : "them"} open? MetaTrader closes at 4:50 PM New York.</p></div>
+      ${pending.length > 1 ? `<div class="fr-all"><button type="button" class="small danger-solid" data-fr-close="all" ${fridayBusy ? "disabled" : ""}>Close all</button><button type="button" class="ghost small" data-fr-keep="all" ${fridayBusy ? "disabled" : ""}>Keep all</button></div>` : ""}
+    </div>
+    <ul class="fr-list">${rows}</ul>
+    <p id="fr-card-msg" class="form-msg" role="status"></p>`;
+}
+
+async function fridayAction(kind, ticket) {
+  if (fridayBusy) return;
+  const tickets = ticket === "all" ? null : [Number(ticket)];
+  fridayBusy = true;
+  renderFriday();
+  let note = "";
+  try {
+    const result = await api("POST", `/api/friday/${kind}`, { tickets });
+    fridayState = result;
+    if (kind === "close") {
+      const bad = (result.results || []).filter((item) => !item.ok);
+      note = bad.length ? bad.map((item) => `${item.symbol || "#" + item.ticket}: ${item.error}`).join("; ") : "Closed.";
+    }
+  } catch (error) { note = error.message; }
+  fridayBusy = false;
+  renderFriday();
+  const msg = $("fr-card-msg");
+  if (msg) msg.textContent = note;
+  else if (note && note !== "Closed.") $("status").textContent = note;
+}
+
+function bindFriday() {
+  $("friday-card").addEventListener("click", (event) => {
+    const close = event.target.closest("[data-fr-close]");
+    if (close) return fridayAction("close", close.dataset.frClose);
+    const keep = event.target.closest("[data-fr-keep]");
+    if (keep) fridayAction("keep", keep.dataset.frKeep);
+  });
+  const save = async (body) => {
+    $("fr-msg").textContent = "";
+    try { fridayState = await api("PUT", "/api/friday", body); renderFriday(); }
+    catch (error) { $("fr-msg").textContent = error.message; renderFriday(); }
+  };
+  $("fr-toggle").addEventListener("click", () => save({ enabled: !(fridayState && fridayState.enabled) }));
+  $("fr-time").addEventListener("change", (event) => save({ time: event.target.value }));
+}
+
 async function startJournal() {
   let info;
   try { info = await api("GET", "/api/auth/me"); }
@@ -4728,6 +4825,7 @@ async function startJournal() {
   bindBell();
   bindNotifySettings();
   bindTelegram();
+  bindFriday();
   bindAccountSettings();
   bindAutolock();
   syncBotsToggles();
@@ -4736,6 +4834,7 @@ async function startJournal() {
   loadNotifySettings();
   loadNetwork();
   loadTelegram();
+  loadFriday(true);
   showGreeting();
   refresh();
   renderSessionClocks();

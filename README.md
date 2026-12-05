@@ -68,6 +68,14 @@ Nothing leaves your computer except the price lookups for your investments. Pass
 - **Phone push** through the free [ntfy](https://ntfy.sh) app, even when the Journal is closed. Settings gives you a private topic to subscribe to, and a test button.
 - **Telegram** messages from your own bot: create one with @BotFather, paste its token in Settings → Notifications, press Start in the bot, then Connect. The token stays on this PC.
 
+### Friday close-out
+- Off until you switch it on (Settings → Friday Close-out, admins only). Every Friday at the time you pick (default 4:40 PM New York, ten minutes before the weekend pause closes MetaTrader), for every account:
+  1. every **pending order is deleted**;
+  2. every open trade **in profit** (profit + swap) is **closed**;
+  3. trades **in a loss stay open** and appear on Overview with **Close** / **Keep open** buttons; nothing is closed at a loss without your OK.
+- You get a notification (bell, Telegram or ntfy) with what was done. Each run and each decision is logged in `data/logs/friday.log`.
+- MetaTrader only accepts these orders while its **Algo Trading** button is on. If the Journal wasn't running at the chosen time, it still runs until 5:00 PM New York.
+
 ### Settings
 - Themes: Dracula, Desk, Nord, Aurora and AMOLED Black, each with dark and light modes (AMOLED Black is dark only).
 - Fonts: Manrope, Plus Jakarta Sans, IBM Plex Sans, Space Grotesk, Sora, Inter or the system font. All are bundled, so nothing loads from the internet.

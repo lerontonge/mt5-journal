@@ -224,6 +224,21 @@ def render(row: dict, user: dict) -> dict:
             if allowed(user, login) and (item.get("currency") or "USD") == currency
         ]
         body = f"{'Total balance' if len(mine) > 1 else 'Balance'} {balance_text(sum(mine), currency)}"
+    elif row["kind"] == "friday":
+        report = data.get("report") or {}
+        parts = [f"{report.get('removed', 0)} pending order{'s' if report.get('removed', 0) != 1 else ''} deleted"]
+        if report.get("closed"):
+            parts.append(f"{report['closed']} trade{'s' if report['closed'] != 1 else ''} closed {money(float(report.get('closed_net') or 0), currency)}")
+        title = "Friday close-out: " + ", ".join(parts)
+        waiting = int(data.get("pending") or 0)
+        lines = []
+        if waiting:
+            lines.append(f"{waiting} losing trade{'s' if waiting != 1 else ''} need{'s' if waiting == 1 else ''} your OK in the Journal (Overview)")
+        else:
+            lines.append("No losing trades left open")
+        if report.get("errors"):
+            lines.append("Problems: " + "; ".join(report["errors"][:3]))
+        body = ". ".join(lines)
     elif row["kind"] == "test":
         title, body = "Test notification", "Notifications from the Journal are working."
     return {
