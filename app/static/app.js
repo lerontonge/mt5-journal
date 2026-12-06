@@ -1852,6 +1852,8 @@ function breakdown(trades, keyFn) {
 
 const SESSION_DEFS = [
   // New York follows US stock-market hours: pre-market 4:00-9:30, regular 9:30-16:00, after-hours 16:00-20:00 (ET).
+  // From Sunday, December 6, 2026 trading runs 23 hours a day, 5 days a week: an overnight session 21:00-4:00 ET
+  // (Sunday 21:00 to Friday 20:00) and a one-hour maintenance break 20:00-21:00 ET each weekday.
   { name: "New York", zone: "America/New_York", open: 9.5, close: 16, city: "New York, USA", kind: "equity" },
   { name: "London", zone: "Europe/London", open: 8, close: 17, city: "London, UK", kind: "forex" },
   { name: "Asia · Tokyo", zone: "Asia/Tokyo", open: 9, close: 18, city: "Tokyo, Japan", kind: "forex" },
@@ -1987,6 +1989,27 @@ function marketHoliday(def, parts) {
   return calendar ? calendar(parts.year)[`${parts.month}-${parts.day}`] || null : null;
 }
 // Hours for one day: regular session plus pre-market and after-hours, with early closes applied.
+// US stocks trade 23/5 from Sunday, December 6, 2026 (first overnight session: 21:00 ET that evening, for Monday).
+const OVERNIGHT_FROM = "2026-12-07";
+function overnightDay(parts) {
+  const key = `${parts.year}-${String(parts.month).padStart(2, "0")}-${String(parts.day).padStart(2, "0")}`;
+  const w = weekdayOf(parts.year, parts.month, parts.day);
+  return key >= OVERNIGHT_FROM && w >= 1 && w <= 5;
+}
+function overnightLive(now) {
+  return overnightDay(zonedParts(new Date(now.getTime() + 4 * 3600000), "America/New_York")) || overnightDay(zonedParts(now, "America/New_York"));
+}
+// The next time New York reaches this weekday and hour, in the viewer's local time (e.g. Sunday 21:00).
+function nextNyText(now, weekday, hour) {
+  const ny = zonedParts(now, "America/New_York");
+  const order = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+  let days = (weekday - order.indexOf(ny.weekday) + 7) % 7;
+  if (days === 0 && ny.hour * 60 + ny.minute >= hour * 60) days = 7;
+  let target = new Date(now.getTime() + (days * 1440 + hour * 60 - (ny.hour * 60 + ny.minute)) * 60000);
+  const t = zonedParts(target, "America/New_York");
+  target = new Date(target.getTime() + (hour * 60 - (t.hour * 60 + t.minute)) * 60000);
+  return new Intl.DateTimeFormat(undefined, { weekday: "short", hour: "numeric", minute: "2-digit", hour12: true }).format(target);
+}
 function sessionHours(def, parts) {
   const hours = { open: def.open, close: def.close, ...extendedHours(def), early: false };
   if (def.kind === "equity" && nyseEarlyClose(parts)) { hours.close = 13; hours.post = 17; hours.early = true; }
@@ -2054,9 +2077,21 @@ function sessionIntervals(def, from, to) {
     if (w === 0 || w === 6 || marketHoliday(def, parts)) continue;
     const hours = sessionHours(def, parts);
     const at = (hour) => zoneWall(def.zone, parts.year, parts.month, parts.day, hour);
+    if (def.kind === "equity" && overnightDay(parts)) {
+      // The overnight session for this trading day starts at 21:00 the evening before.
+      const eve = new Date(Date.UTC(parts.year, parts.month - 1, parts.day - 1));
+      out.push({ start: zoneWall(def.zone, eve.getUTCFullYear(), eve.getUTCMonth() + 1, eve.getUTCDate(), 21), end: at(hours.pre), cls: "ext overnight", title: "Overnight session" });
+    }
     if (hours.pre < hours.open) out.push({ start: at(hours.pre), end: at(hours.open), cls: "ext pre", title: "Pre-Market" });
     out.push({ start: at(hours.open), end: at(hours.close), cls: "", title: "" });
     if (hours.post > hours.close) out.push({ start: at(hours.close), end: at(hours.post), cls: "ext post", title: "Post-Market" });
+    if (def.kind === "equity" && hours.post === 20) {
+      const next = new Date(Date.UTC(parts.year, parts.month - 1, parts.day + 1));
+      const nextParts = { year: next.getUTCFullYear(), month: next.getUTCMonth() + 1, day: next.getUTCDate() };
+      if (overnightDay(nextParts) && !marketHoliday(def, nextParts)) {
+        out.push({ start: at(20), end: at(21), cls: "brk", title: `Daily break · ${localClock(at(20))} – ${localClock(at(21))}` });
+      }
+    }
   }
   return out.filter((item) => item.end > from && item.start < to);
 }
@@ -2106,6 +2141,14 @@ function cmeStatus(def, now) {
 function sessionStatus(def, now) {
   if (def.kind === "cme") return cmeStatus(def, now);
   const parts=zonedParts(now,def.zone);
+  if (def.kind === "equity") {
+    // 23/5: the overnight session and the daily maintenance break.
+    const t = now.getTime();
+    const live = sessionIntervals(def, t - 1, t + 1).find((item) => item.start <= t && t < item.end);
+    if (live && live.cls.includes("overnight")) return { status: "Overnight", parts, note: `Pre-market ${localClock(live.end)}` };
+    if (live && live.cls === "brk") return { status: "Daily break", parts, note: `Overnight ${localClock(live.end)}` };
+    if (overnightLive(now) && parts.weekday === "Fri" && parts.hour >= 20) return { status: "Weekend", parts };
+  }
   // Stocks are closed all day Saturday and Sunday. Forex closes on Friday at 17:00 New York and reopens on Sunday at 17:00.
   if (def.kind === "equity" ? (parts.weekday === "Sat" || parts.weekday === "Sun") : forexWeekend(now)) return { status:"Weekend", parts };
   const holiday=marketHoliday(def,parts);
@@ -2166,14 +2209,14 @@ function renderSessionClocks() {
       const tip = item.title || `${localClock(item.start, true)} – ${localClock(item.end, true)}`;
       return `<span class="session-bar ${colorClass}${item.cls ? ` ${item.cls}` : ""}" title="${esc(tip)}" style="left:${left.toFixed(3)}%;width:${width.toFixed(3)}%"></span>`;
     }).join("") + ticks;
-    const reopen = def.kind === "equity" && status === "Weekend" ? `Pre-market ${preMarketReopenText(now)}` : "";
+    const reopen = def.kind === "equity" && status === "Weekend" ? (overnightLive(new Date(now.getTime() + 3 * 86400000)) ? `Opens ${nextNyText(now, 0, 21)}` : `Pre-market ${preMarketReopenText(now)}`) : "";
     const state=status.toLowerCase().replace(/\s+/g,"-");
     const time=new Intl.DateTimeFormat(undefined,{timeZone:def.zone,hour:"2-digit",minute:"2-digit",hour12:true}).format(now);
     const city=def.name==="Asia · Tokyo"?"Tokyo":def.name;
     const marketLabel = city;
     return `<div class="session-row"><div class="session-city"><strong>${esc(marketLabel)}</strong><span class="session-pill ${state}">${esc(status)}</span>${always ? "" : `<small>${time}</small>`}${note?`<small class="note${early?" early":""}">${esc(note)}</small>`:""}${reopen?`<small class="note">${esc(reopen)}</small>`:""}</div><div class="session-track" data-state="${state}" aria-label="${esc(city)} ${esc(status)}, session hours on a 24 hour local timeline">${bar}</div></div>`;
   }).join("");
-  $("session-clocks").innerHTML=`<div class="session-body"><div class="session-rows">${rows}</div><div class="session-axis" aria-hidden="true">${axis}</div><div class="session-now" style="left:calc(50% + ${labelOffset/2}px)" aria-hidden="true"><span>${esc(nowTime)}</span></div></div><div class="session-legend"><span><i class="legend-dot asia"></i>Asia / Tokyo</span><span><i class="legend-dot london"></i>London</span><span><i class="legend-dot new-york"></i>New York</span><span><i class="legend-dot gold"></i>Gold</span><span><i class="legend-dot nasdaq"></i>NASDAQ</span><span><i class="legend-dot sp500"></i>S&amp;P 500</span><span class="session-local-zone">${esc(Intl.DateTimeFormat().resolvedOptions().timeZone||"Local time")}</span></div><div class="session-legend session-key"><span><i class="key key-open"></i>Open</span><span><i class="key key-ext"></i>Pre-Market / Post-Market</span><span><i class="key key-break"></i>Daily break</span><span><i class="key key-closed"></i>Closed</span></div>`;
+  $("session-clocks").innerHTML=`<div class="session-body"><div class="session-rows">${rows}</div><div class="session-axis" aria-hidden="true">${axis}</div><div class="session-now" style="left:calc(50% + ${labelOffset/2}px)" aria-hidden="true"><span>${esc(nowTime)}</span></div></div><div class="session-legend"><span><i class="legend-dot asia"></i>Asia / Tokyo</span><span><i class="legend-dot london"></i>London</span><span><i class="legend-dot new-york"></i>New York</span><span><i class="legend-dot gold"></i>Gold</span><span><i class="legend-dot nasdaq"></i>NASDAQ</span><span><i class="legend-dot sp500"></i>S&amp;P 500</span><span class="session-local-zone">${esc(Intl.DateTimeFormat().resolvedOptions().timeZone||"Local time")}</span></div><div class="session-legend session-key"><span><i class="key key-open"></i>Open</span><span><i class="key key-ext"></i>Pre / Post-Market · Overnight</span><span><i class="key key-break"></i>Daily break</span><span><i class="key key-closed"></i>Closed</span></div>`;
   // Place the line from the real track position (column widths change with screen size) and keep the time tag inside the card.
   const clocks=$("session-clocks"), body=clocks.querySelector(".session-body"), track=clocks.querySelector(".session-track"), line=clocks.querySelector(".session-now");
   if (track && line && body && body.clientWidth) {

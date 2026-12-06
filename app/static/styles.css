@@ -1554,3 +1554,7 @@ html[data-auth="loading"] .wrap, html[data-auth="greet"] .wrap { visibility: hid
 @keyframes bootSlide { 0% { transform: translateX(-100%); } 100% { transform: translateX(250%); } }
 .greet-splash { z-index: 96; }
 @media (prefers-reduced-motion: reduce) { .boot-bar i { animation-duration: 3s; } }
+/* US stocks 23/5: overnight session and the daily maintenance break */
+.session-pill.overnight { color: var(--pre); }
+.session-pill.daily-break { color: var(--loss); }
+.session-bar.ext.overnight { opacity: .38; }
