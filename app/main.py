@@ -104,7 +104,9 @@ class Supervisor:
     def _loop(self) -> None:
         while not self._stop.is_set():
             try:
-                self._reconcile(discover())
+                found = discover()
+                _terminal_cache.update(items=found, at=time.time())
+                self._reconcile(found)
             except Exception:
                 log.exception("terminal discovery failed")
             self._stop.wait(15)
@@ -538,8 +540,22 @@ def _known_terminals(terminals: list[dict]) -> dict[str, str]:
     return known
 
 
+# The installed terminals, as last found by the supervisor (every 15 s). Finding them runs PowerShell, which takes
+# a second or two on Windows, so a page refresh must never wait for it.
+_terminal_cache: dict = {"items": None, "at": 0.0}
+_terminal_lock = threading.Lock()
+
+
+def _terminals() -> list[dict]:
+    if _terminal_cache["items"] is None:
+        with _terminal_lock:
+            if _terminal_cache["items"] is None:
+                _terminal_cache.update(items=discover(), at=time.time())
+    return _terminal_cache["items"]
+
+
 def _full_state() -> dict:
-    result = build_state(discover(), _snapshots(), store.all_notes(), time.time(), archive)
+    result = build_state(_terminals(), _snapshots(), store.all_notes(), time.time(), archive)
     result["known_terminals"] = _known_terminals(result.get("terminals") or [])
     return result
 
