@@ -390,7 +390,10 @@ function missingTerminals() {
   if (!goldMarketOpen()) return [];
   const live = new Set(state.terminals.filter((terminal) => terminal.connected).map((terminal) => terminal.path));
   const present = new Set(state.terminals.map((terminal) => terminal.path));
-  return [...new Set(Object.keys(known).filter((path) => present.has(path) && !live.has(path)).map((path) => known[path]))];
+  // An account counts as offline only if none of its terminals is connected (a spare terminal may stay closed).
+  const liveAccounts = new Set([...live].map((path) => known[path]).filter(Boolean));
+  for (const terminal of state.terminals) if (terminal.connected && terminal.account) liveAccounts.add(String(terminal.account.login));
+  return [...new Set(Object.keys(known).filter((path) => present.has(path) && !live.has(path)).map((path) => known[path]).filter((login) => !liveAccounts.has(String(login))))];
 }
 
 function renderMetrics() {

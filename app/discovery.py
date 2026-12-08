@@ -48,6 +48,8 @@ def _as_terminal_exe(raw: str) -> Path | None:
         path = path / "terminal64.exe"
     if path.name.lower() != "terminal64.exe":
         return None
+    if "\\liveupdate\\" in str(path).lower().replace("/", "\\"):
+        return None  # MetaTrader's temporary copy while it updates itself, not a real terminal
     return path
 
 
