@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field, field_validator
 from app.archive import Archive
 from app import auth, network, tls
 from app.friday import FridayCloseout
+from app.news import NewsFeed
 from app.notify import NotifyStore, Watcher, send_ntfy, send_telegram, link_telegram, TELEGRAM_TOKEN
 from app.book import build_state
 from app.discovery import discover
@@ -395,6 +396,15 @@ class NotifyPrefsIn(BaseModel):
 
 class SeenIn(BaseModel):
     id: int
+
+
+news_feed = NewsFeed()
+
+
+@app.get("/api/news")
+def get_news(refresh: bool = False) -> dict:
+    """Economic calendar and headlines about the US dollar, gold and US indices (fetched when the page asks)."""
+    return news_feed.news(force=refresh)
 
 
 @app.get("/api/network")

@@ -68,6 +68,13 @@ Nothing leaves your computer except the price lookups for your investments. Pass
 - **Phone push** through the free [ntfy](https://ntfy.sh) app, even when the Journal is closed. Settings gives you a private topic to subscribe to, and a test button.
 - **Telegram** messages from your own bot: create one with @BotFather, paste its token in Settings → Notifications, press Start in the bot, then Connect. The token stays on this PC.
 
+### News
+- A **News** page for what you trade: the US dollar, gold and the US indices.
+- **Economic calendar** for this week and next (Forex Factory), with each release's **impact level** (High / Medium / Low, plus bank holidays), forecast and previous figures, and which of your markets it moves. A banner counts down to the next high-impact US release.
+- **Headlines** (FXStreet) about the dollar, gold or the indices, each with an **estimated impact** (Fed, inflation, jobs and rate news count as high).
+- Filter by impact, by currency (USD, EUR, GBP, JPY, CNY) and by market. On phones the calendar and headlines are two tabs.
+- Fetched only while the page is open, and cached so the sources aren't asked too often.
+
 ### Friday close-out
 - Off until you switch it on (Settings → Friday Close-out, admins only). Every Friday at the time you pick (default 4:40 PM New York, ten minutes before the weekend pause closes MetaTrader), for every account:
   1. every **pending order is deleted**;

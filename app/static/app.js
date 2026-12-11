@@ -508,7 +508,10 @@ function showPage(name) {
   const insights = name === "insights";
   const watchlist = name === "watchlist";
   const portfolio = name === "portfolio";
-  $("page-overview").hidden = log || settings || insights || watchlist || portfolio;
+  const newsPage = name === "news";
+  $("page-overview").hidden = log || settings || insights || watchlist || portfolio || newsPage;
+  $("page-news").hidden = !newsPage;
+  if (newsPage) loadNews(false);
   $("page-log").hidden = !log;
   $("page-watchlist").hidden = !watchlist;
   $("page-portfolio").hidden = !portfolio;
@@ -4870,6 +4873,134 @@ function bindFriday() {
   $("fr-time").addEventListener("change", (event) => save({ time: event.target.value }));
 }
 
+// ---------------------------------------------------------------------------------------------
+// News: economic calendar (impact levels from Forex Factory) and headlines about USD, gold and US indices.
+// ---------------------------------------------------------------------------------------------
+let newsData = null;
+let newsLoading = false;
+let newsLoadedAt = 0;
+function newsPref(key, fallback) {
+  try { const value = localStorage.getItem(key); return value === null ? fallback : JSON.parse(value); } catch (error) { return fallback; }
+}
+function setNewsPref(key, value) { try { localStorage.setItem(key, JSON.stringify(value)); } catch (error) {} }
+const IMPACT_RANK = { High: 3, Medium: 2, Low: 1, Holiday: 0 };
+
+async function loadNews(force) {
+  if (newsLoading) return;
+  if (!force && newsData && Date.now() - newsLoadedAt < 120000) { renderNews(); return; }
+  newsLoading = true;
+  $("news-refresh").disabled = true;
+  $("news-updated").textContent = "Loading…";
+  try {
+    newsData = await api("GET", `/api/news${force ? "?refresh=1" : ""}`);
+    newsLoadedAt = Date.now();
+  } catch (error) {
+    if (error.status === 401) return signedOut();
+    newsData = newsData || { calendar: [], headlines: [], errors: [error.message] };
+  } finally {
+    newsLoading = false;
+    $("news-refresh").disabled = false;
+  }
+  renderNews();
+}
+
+function newsDayLabel(ms) {
+  const day = new Date(ms); day.setHours(0, 0, 0, 0);
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  const diff = Math.round((day - today) / 86400000);
+  const date = day.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "short" });
+  return diff === 0 ? `Today · ${date}` : diff === 1 ? `Tomorrow · ${date}` : diff === -1 ? `Yesterday · ${date}` : date;
+}
+function untilText(ms) {
+  const minutes = Math.max(0, Math.round((ms - Date.now()) / 60000));
+  if (minutes < 60) return `in ${minutes} min`;
+  const hours = Math.floor(minutes / 60), rest = minutes % 60;
+  if (hours < 48) return `in ${hours}h ${String(rest).padStart(2, "0")}m`;
+  return `in ${Math.round(hours / 24)} days`;
+}
+function impactBadge(impact, estimated) {
+  const cls = impact.toLowerCase();
+  const bars = { High: 3, Medium: 2, Low: 1, Holiday: 0 }[impact] || 0;
+  return `<span class="impact ${cls}" title="${esc(impact)} impact${estimated ? " (estimated from the headline)" : ""}"><i class="${bars >= 1 ? "on" : ""}"></i><i class="${bars >= 2 ? "on" : ""}"></i><i class="${bars >= 3 ? "on" : ""}"></i><b>${esc(impact === "Holiday" ? "Holiday" : impact)}</b></span>`;
+}
+function assetTags(assets) {
+  return (assets || []).map((asset) => `<span class="asset-tag ${esc(asset.toLowerCase())}">${esc(asset)}</span>`).join("");
+}
+
+function renderNews() {
+  if (!newsData) return;
+  const impacts = newsPref("journal-news-impact", ["High", "Medium"]);
+  const currencies = newsPref("journal-news-currencies", ["USD"]);
+  const focus = newsPref("journal-news-focus", "all");
+  const tab = newsPref("journal-news-tab", "calendar");
+  document.querySelectorAll("[data-news-impact]").forEach((chip) => chip.setAttribute("aria-pressed", String(impacts.includes(chip.dataset.newsImpact))));
+  document.querySelectorAll("[data-news-cur]").forEach((chip) => chip.setAttribute("aria-pressed", String(currencies.includes(chip.dataset.newsCur))));
+  document.querySelectorAll("[data-news-focus]").forEach((chip) => chip.setAttribute("aria-pressed", String(focus === chip.dataset.newsFocus)));
+  document.querySelectorAll("[data-news-tab]").forEach((button) => button.setAttribute("aria-selected", String(tab === button.dataset.newsTab)));
+  $("news-body").dataset.tab = tab;
+
+  const now = Date.now();
+  // Calendar: chosen currencies and impact levels; holidays for those currencies always show.
+  const events = (newsData.calendar || []).filter((row) => currencies.includes(row.currency) && (row.impact === "Holiday" || impacts.includes(row.impact)));
+  const next = (newsData.calendar || []).find((row) => row.currency === "USD" && row.impact === "High" && row.time * 1000 > now - 5 * 60000);
+  const banner = $("news-next");
+  banner.hidden = !next;
+  if (next) {
+    const at = next.time * 1000;
+    const live = at <= now;
+    banner.innerHTML = `${impactBadge("High")}<div><strong>${live ? "Just released" : "Next high-impact"}: ${esc(next.title)}</strong><span class="sub">USD · ${esc(new Date(at).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" }))}${live ? "" : ` · ${untilText(at)}`}${next.forecast ? ` · forecast ${esc(next.forecast)}` : ""}${next.previous ? ` · previous ${esc(next.previous)}` : ""}</span></div>${assetTags(next.assets)}`;
+  }
+  let lastDay = "", html = "";
+  let nowMarked = false;
+  for (const row of events) {
+    const at = row.time * 1000;
+    const day = newsDayLabel(at);
+    if (day !== lastDay) { html += `${lastDay ? "</ul>" : ""}<h4 class="news-day">${esc(day)}</h4><ul class="cal-list">`; lastDay = day; }
+    if (!nowMarked && at > now && new Date(at).toDateString() === new Date(now).toDateString()) { html += `<li class="cal-now"><span>Now</span></li>`; nowMarked = true; }
+    const past = at + 60000 < now;
+    const time = row.all_day ? "All day" : new Date(at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+    const numbers = [row.actual ? `<span><small>Actual</small>${esc(row.actual)}</span>` : "", row.forecast ? `<span><small>Forecast</small>${esc(row.forecast)}</span>` : "", row.previous ? `<span><small>Previous</small>${esc(row.previous)}</span>` : ""].join("");
+    html += `<li class="cal-row ${past ? "past" : ""} imp-${row.impact.toLowerCase()}">
+      <time>${esc(time)}</time>
+      ${impactBadge(row.impact)}
+      <div class="cal-main"><strong><span class="cur">${esc(row.currency)}</span> ${esc(row.title)}</strong><div class="cal-meta">${numbers}${assetTags(row.assets)}</div></div>
+    </li>`;
+  }
+  $("news-cal-list").innerHTML = html ? `${html}</ul>` : `<p class="sub news-empty">No events for these filters this week.</p>`;
+
+  const heads = (newsData.headlines || []).filter((item) => impacts.includes(item.impact) && (focus === "all" || item.assets.includes(focus)));
+  $("news-head-list").innerHTML = heads.length ? `<ul class="head-list">${heads.map((item) => `
+    <li class="imp-${item.impact.toLowerCase()}">
+      ${impactBadge(item.impact, true)}
+      <div class="news-item">
+        <a href="${esc(item.link)}" target="_blank" rel="noopener noreferrer">${esc(item.title)}</a>
+        ${item.summary ? `<p>${esc(item.summary)}</p>` : ""}
+        <div class="head-meta">${assetTags(item.assets)}<span class="sub">${esc(item.source)} · ${esc(relTime(item.time))}</span></div>
+      </div>
+    </li>`).join("")}</ul>` : `<p class="sub news-empty">No headlines for these filters right now.</p>`;
+
+  const fetched = newsData.fetched_at ? relTime(newsData.fetched_at) : "";
+  $("news-updated").textContent = fetched ? `Updated ${fetched}` : "";
+  const errors = newsData.errors || [];
+  $("news-foot").textContent = `Calendar: ${newsData.sources ? newsData.sources.calendar : "Forex Factory"} (impact levels as published). Headlines: ${newsData.sources ? newsData.sources.headlines : "FXStreet"}, impact estimated from the topic. Times are in your time zone.${errors.length ? ` Couldn't update: ${errors.join("; ")}.` : ""}`;
+}
+
+function bindNews() {
+  const toggle = (key, value, fallback) => {
+    const list = newsPref(key, fallback);
+    const next = list.includes(value) ? list.filter((item) => item !== value) : [...list, value];
+    setNewsPref(key, next.length ? next : list);
+    renderNews();
+  };
+  document.querySelectorAll("[data-news-impact]").forEach((chip) => chip.addEventListener("click", () => toggle("journal-news-impact", chip.dataset.newsImpact, ["High", "Medium"])));
+  document.querySelectorAll("[data-news-cur]").forEach((chip) => chip.addEventListener("click", () => toggle("journal-news-currencies", chip.dataset.newsCur, ["USD"])));
+  document.querySelectorAll("[data-news-focus]").forEach((chip) => chip.addEventListener("click", () => { setNewsPref("journal-news-focus", chip.dataset.newsFocus); renderNews(); }));
+  document.querySelectorAll("[data-news-tab]").forEach((button) => button.addEventListener("click", () => { setNewsPref("journal-news-tab", button.dataset.newsTab); renderNews(); }));
+  $("news-refresh").addEventListener("click", () => loadNews(true));
+  // While the page is open: redraw countdowns every minute, fetch again every 5 minutes (the server caches).
+  setInterval(() => { if (!$("page-news").hidden) { if (Date.now() - newsLoadedAt > 300000) loadNews(false); else renderNews(); } }, 60000);
+}
+
 async function startJournal() {
   let info;
   try { info = await api("GET", "/api/auth/me"); }
@@ -4888,6 +5019,7 @@ async function startJournal() {
   bindNotifySettings();
   bindTelegram();
   bindFriday();
+  bindNews();
   bindAccountSettings();
   bindAutolock();
   syncBotsToggles();

@@ -77,6 +77,10 @@
           'journal-mr-unit',
           'journal-autolock',
           'journal-bots-only',
+          'journal-news-impact',
+          'journal-news-currencies',
+          'journal-news-focus',
+          'journal-news-tab',
         ];
         var synced = {};
         SYNC.forEach(function (key) {
@@ -250,7 +254,7 @@
     </script>
     <link
       rel="stylesheet"
-      href="/styles.css?v=47"
+      href="/styles.css?v=48"
     />
   </head>
   <body>
@@ -302,6 +306,11 @@
               class="switch-btn"
               href="#insights"
               >Insights</a
+            >
+            <a
+              class="switch-btn"
+              href="#news"
+              >News</a
             >
           </nav>
         </div>
@@ -980,6 +989,193 @@
         </div>
       </div>
 
+      <div
+        id="page-news"
+        hidden
+      >
+        <section class="news-page">
+          <div class="news-heading">
+            <div>
+              <h2>Market News</h2>
+              <p class="sub">
+                What moves the US dollar, gold and the US indices, with how
+                much impact to expect.
+              </p>
+            </div>
+            <div class="news-tools">
+              <span
+                id="news-updated"
+                class="sub"
+              ></span>
+              <button
+                type="button"
+                id="news-refresh"
+                class="ghost small"
+              >
+                Refresh
+              </button>
+            </div>
+          </div>
+          <div
+            id="news-next"
+            class="news-next"
+            hidden
+          ></div>
+          <div class="news-filters">
+            <div
+              class="chip-group"
+              role="group"
+              aria-label="Impact"
+            >
+              <span class="chip-label">Impact</span>
+              <button
+                type="button"
+                class="chip imp-high"
+                data-news-impact="High"
+              >
+                High
+              </button>
+              <button
+                type="button"
+                class="chip imp-medium"
+                data-news-impact="Medium"
+              >
+                Medium
+              </button>
+              <button
+                type="button"
+                class="chip imp-low"
+                data-news-impact="Low"
+              >
+                Low
+              </button>
+            </div>
+            <div
+              class="chip-group"
+              role="group"
+              aria-label="Calendar currencies"
+            >
+              <span class="chip-label">Calendar</span>
+              <button
+                type="button"
+                class="chip"
+                data-news-cur="USD"
+              >
+                USD
+              </button>
+              <button
+                type="button"
+                class="chip"
+                data-news-cur="EUR"
+              >
+                EUR
+              </button>
+              <button
+                type="button"
+                class="chip"
+                data-news-cur="GBP"
+              >
+                GBP
+              </button>
+              <button
+                type="button"
+                class="chip"
+                data-news-cur="JPY"
+              >
+                JPY
+              </button>
+              <button
+                type="button"
+                class="chip"
+                data-news-cur="CNY"
+              >
+                CNY
+              </button>
+            </div>
+            <div
+              class="chip-group"
+              role="group"
+              aria-label="Headlines about"
+            >
+              <span class="chip-label">Headlines</span>
+              <button
+                type="button"
+                class="chip"
+                data-news-focus="all"
+              >
+                All
+              </button>
+              <button
+                type="button"
+                class="chip"
+                data-news-focus="USD"
+              >
+                USD
+              </button>
+              <button
+                type="button"
+                class="chip"
+                data-news-focus="Gold"
+              >
+                Gold
+              </button>
+              <button
+                type="button"
+                class="chip"
+                data-news-focus="Indices"
+              >
+                Indices
+              </button>
+            </div>
+          </div>
+          <div
+            class="news-tabs"
+            role="tablist"
+          >
+            <button
+              type="button"
+              role="tab"
+              data-news-tab="calendar"
+            >
+              Calendar
+            </button>
+            <button
+              type="button"
+              role="tab"
+              data-news-tab="headlines"
+            >
+              Headlines
+            </button>
+          </div>
+          <div
+            id="news-body"
+            class="news-body"
+          >
+            <section
+              id="news-calendar"
+              class="news-col"
+              aria-labelledby="news-cal-title"
+            >
+              <h3 id="news-cal-title">Economic calendar</h3>
+              <div id="news-cal-list"></div>
+            </section>
+            <section
+              id="news-headlines"
+              class="news-col"
+              aria-labelledby="news-head-title"
+            >
+              <h3 id="news-head-title">
+                Headlines <small class="sub">impact estimated</small>
+              </h3>
+              <div id="news-head-list"></div>
+            </section>
+          </div>
+          <p
+            id="news-foot"
+            class="sub news-foot"
+          ></p>
+        </section>
+      </div>
       <div
         id="page-insights"
         hidden
@@ -2212,6 +2408,6 @@
         </section>
       </div>
     </div>
-    <script src="/app.js?v=59"></script>
+    <script src="/app.js?v=60"></script>
   </body>
 </html>
