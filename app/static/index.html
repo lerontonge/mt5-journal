@@ -212,7 +212,7 @@
         });
       })();
       (function () {
-        var themes = { dracula: 1, desk: 1, nord: 1, aurora: 1, amoled: 1 };
+        var themes = { dracula: 1, desk: 1, nord: 1, aurora: 1, amoled: 1, material: 1, ocean: 1, forest: 1, coral: 1 };
         var fonts = {
           manrope: 'Manrope-Variable.woff2',
           jakarta: 'PlusJakartaSans-Variable.woff2',
@@ -254,10 +254,26 @@
     </script>
     <link
       rel="stylesheet"
-      href="/styles.css?v=48"
+      href="/styles.css?v=49"
     />
   </head>
   <body>
+    <div
+      id="ptr"
+      class="ptr"
+      aria-hidden="true"
+      hidden
+    >
+      <svg viewBox="0 0 24 24">
+        <circle
+          class="ptr-arc"
+          cx="12"
+          cy="12"
+          r="10"
+        />
+      </svg>
+      <i class="ptr-shape"></i>
+    </div>
     <div
       id="boot"
       class="boot"
@@ -285,32 +301,104 @@
             <a
               class="switch-btn on"
               href="#overview"
-              >Overview</a
+              ><span
+                class="nav-ic"
+                aria-hidden="true"
+                ><svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.9"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <path d="M4 13h6V4H4zM14 20h6v-9h-6zM14 4v4h6V4zM4 20h6v-3H4z"/></svg></span
+              ><span class="nav-label">Overview</span></a
             >
             <a
               class="switch-btn"
               href="#log"
-              >Trades</a
+              ><span
+                class="nav-ic"
+                aria-hidden="true"
+                ><svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.9"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <path d="M8 6h12M8 12h12M8 18h12"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/></svg></span
+              ><span class="nav-label">Trades</span></a
             >
             <a
               class="switch-btn"
               href="#watchlist"
-              >Watchlist</a
+              ><span
+                class="nav-ic"
+                aria-hidden="true"
+                ><svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.9"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <path d="M12 3.5l2.6 5.3 5.9.9-4.25 4.1 1 5.85L12 16.9l-5.25 2.75 1-5.85L3.5 9.7l5.9-.9z"/></svg></span
+              ><span class="nav-label">Watchlist</span></a
             >
             <a
               class="switch-btn"
               href="#portfolio"
-              >Portfolio</a
+              ><span
+                class="nav-ic"
+                aria-hidden="true"
+                ><svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.9"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <path d="M21 12A9 9 0 1 1 12 3v9z"/><path d="M15 3.5A9 9 0 0 1 20.5 9H15z"/></svg></span
+              ><span class="nav-label">Portfolio</span></a
             >
             <a
               class="switch-btn"
               href="#insights"
-              >Insights</a
+              ><span
+                class="nav-ic"
+                aria-hidden="true"
+                ><svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.9"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg></span
+              ><span class="nav-label">Insights</span></a
             >
             <a
               class="switch-btn"
               href="#news"
-              >News</a
+              ><span
+                class="nav-ic"
+                aria-hidden="true"
+                ><svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.9"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <path d="M4 5h13v14H6a2 2 0 0 1-2-2z"/><path d="M17 9h3v8a2 2 0 0 1-2 2M8 9h5M8 13h5M8 16h3"/></svg></span
+              ><span class="nav-label">News</span></a
             >
           </nav>
         </div>
@@ -450,6 +538,12 @@
           id="friday-card"
           class="friday-card"
           aria-live="polite"
+          hidden
+        ></section>
+        <section
+          id="risk-card"
+          class="risk-card"
+          aria-label="Risk today"
           hidden
         ></section>
         <section
@@ -902,6 +996,12 @@
                   <option value="closed">Closed</option>
                 </select>
               </label>
+              <label
+                >Tag
+                <select id="tag-filter">
+                  <option value="">All tags</option>
+                </select>
+              </label>
               <label class="grow"
                 >Search
                 <input
@@ -922,6 +1022,39 @@
               >
                 Clear day
               </button>
+              <div class="export-wrap">
+                <button
+                  type="button"
+                  id="export-btn"
+                  class="btn tonal"
+                  aria-haspopup="menu"
+                  aria-expanded="false"
+                  aria-controls="export-menu"
+                >
+                  Export
+                </button>
+                <div
+                  id="export-menu"
+                  class="menu"
+                  role="menu"
+                  hidden
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    data-export="csv"
+                  >
+                    CSV<small>Any spreadsheet app</small>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    data-export="xlsx"
+                  >
+                    Excel<small>.xlsx with filters</small>
+                  </button>
+                </div>
+              </div>
             </div>
             <div
               id="table-scroll"
@@ -969,6 +1102,11 @@
                   placeholder="breakout, news, late"
                 />
               </label>
+              <div
+                id="tag-suggest"
+                class="chip-set tag-suggest"
+                aria-label="Tags you've used"
+              ></div>
               <label
                 >Note
                 <textarea
@@ -1243,6 +1381,23 @@
             <article class="insight-card">
               <h3>Lot Size</h3>
               <div id="lot-insight" data-anim></div>
+            </article>
+            <article class="insight-card insight-wide">
+              <h3>Profit / Loss by Tag</h3>
+              <p class="sub">
+                From your trade notes. A trade with two tags counts in both.
+              </p>
+              <div
+                id="tag-insight"
+                data-anim
+              ></div>
+            </article>
+            <article class="insight-card">
+              <h3>Profit / Loss by Rating</h3>
+              <div
+                id="rating-insight"
+                data-anim
+              ></div>
             </article>
             <article class="insight-card insight-wide">
               <h3>Edge by Symbol</h3>
@@ -2188,6 +2343,181 @@
               </button>
             </p>
           </div>
+          <h3 class="settings-sub">What to send</h3>
+          <div class="settings-row">
+            <span
+              >Risk alerts<small
+                >When an account nears or reaches a limit you set in Risk
+                Alerts below</small
+              ></span
+            >
+            <button
+              type="button"
+              id="nt-risk"
+              class="toggle"
+              role="switch"
+              aria-checked="true"
+            ></button>
+          </div>
+          <div class="settings-row">
+            <span
+              >Daily report<small
+                >Monday to Friday: the day's result, best and worst trade,
+                open trades and balance</small
+              ></span
+            >
+            <button
+              type="button"
+              id="nt-daily"
+              class="toggle"
+              role="switch"
+              aria-checked="false"
+            ></button>
+          </div>
+          <div class="settings-row">
+            <span
+              >Weekly report<small>Fridays: the whole week</small></span
+            >
+            <button
+              type="button"
+              id="nt-weekly"
+              class="toggle"
+              role="switch"
+              aria-checked="false"
+            ></button>
+          </div>
+          <div class="settings-row">
+            <label for="nt-report-time"
+              >Report time<small>This PC's clock</small></label
+            >
+            <input
+              id="nt-report-time"
+              type="time"
+              step="60"
+            />
+          </div>
+          <div class="settings-row">
+            <span
+              >News heads-up<small
+                >Before high-impact releases, for the currencies below</small
+              ></span
+            >
+            <button
+              type="button"
+              id="nt-news"
+              class="toggle"
+              role="switch"
+              aria-checked="false"
+            ></button>
+          </div>
+          <div
+            id="nt-news-more"
+            class="nt-news-more"
+            hidden
+          >
+            <div class="settings-row">
+              <label for="nt-news-minutes">How long before</label>
+              <select id="nt-news-minutes">
+                <option value="5">5 minutes</option>
+                <option value="10">10 minutes</option>
+                <option value="15">15 minutes</option>
+                <option value="30">30 minutes</option>
+                <option value="60">1 hour</option>
+              </select>
+            </div>
+            <div
+              id="nt-news-cur"
+              class="chip-set"
+              role="group"
+              aria-label="Currencies for the news heads-up"
+            ></div>
+          </div>
+          <p
+            id="nt-extra-msg"
+            class="form-msg"
+            role="status"
+          ></p>
+          <div class="settings-divider"></div>
+          <div id="settings-risk">
+            <h2>Risk Alerts</h2>
+            <p class="sub">
+              Get warned at 80% of a limit and again when it's reached.
+              <strong>Today</strong> is trades closed since midnight plus the
+              open trades' current result. <strong>Open drawdown</strong> is
+              the open trades' loss as a share of the balance.
+            </p>
+          </div>
+          <div
+            id="risk-rows"
+            class="risk-rows"
+          ></div>
+          <p
+            id="risk-msg"
+            class="form-msg"
+            role="status"
+          ></p>
+          <div
+            id="backup-section"
+            hidden
+          >
+            <div class="settings-divider"></div>
+            <div>
+              <h2>Backup & Restore</h2>
+              <p class="sub">
+                Everything the Journal keeps that MetaTrader can't give back:
+                users and PINs, settings, notes and tags, notifications
+                (Telegram included), portfolio, watchlist, risk limits and
+                saved account history. Keep the file private.
+              </p>
+            </div>
+            <div class="settings-row">
+              <span
+                >Download a backup<small
+                  >A .zip file you can keep or move to a new PC</small
+                ></span
+              >
+              <a
+                id="backup-download"
+                class="btn tonal"
+                href="/api/backup"
+                download
+                >Download</a
+              >
+            </div>
+            <div class="settings-row">
+              <span
+                >Restore from a backup<small
+                  >Your current data is saved first. The restore finishes the
+                  next time the Journal starts.</small
+                ></span
+              >
+              <label class="btn outlined file-btn"
+                >Choose file…<input
+                  id="backup-file"
+                  type="file"
+                  accept=".zip,application/zip"
+              /></label>
+            </div>
+            <div
+              id="backup-pending"
+              class="backup-pending"
+              hidden
+            >
+              <p id="backup-pending-text"></p>
+              <button
+                type="button"
+                id="backup-cancel"
+                class="ghost small"
+              >
+                Cancel the restore
+              </button>
+            </div>
+            <p
+              id="backup-msg"
+              class="form-msg"
+              role="status"
+            ></p>
+          </div>
           <div class="settings-divider"></div>
           <div>
             <h2>Trading Accounts & Terminals</h2>
@@ -2211,6 +2541,12 @@
               <option value="nord">Nord</option>
               <option value="aurora">Aurora</option>
               <option value="amoled">AMOLED Black</option>
+              <optgroup label="Material You">
+                <option value="material">Material Lavender</option>
+                <option value="ocean">Material Ocean</option>
+                <option value="forest">Material Forest</option>
+                <option value="coral">Material Coral</option>
+              </optgroup>
             </select>
           </div>
           <div class="settings-row">
@@ -2408,6 +2744,6 @@
         </section>
       </div>
     </div>
-    <script src="/app.js?v=60"></script>
+    <script src="/app.js?v=61"></script>
   </body>
 </html>

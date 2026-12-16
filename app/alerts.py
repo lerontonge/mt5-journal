@@ -1,0 +1,369 @@
+"""Risk alerts, daily and weekly reports, and a heads-up before high-impact news.
+
+A background thread looks every 30 seconds and adds notifications. They go wherever closed-trade notifications go:
+the bell, pop-ups on open pages, ntfy and Telegram (each user chooses which kinds in Settings > Notifications).
+
+- Risk: limits are set per account in data/risk.json (Settings > Risk alerts). "Today" is trades closed since
+  midnight on this PC plus the open trades' current result (equity minus balance). Open drawdown is the open trades'
+  loss as a share of the balance. A warning comes at 80% of a limit and another when it is reached, each once:
+  the daily one once per day, the drawdown one again only after it has recovered below half the limit.
+- Reports: Monday to Friday at the user's report time (this PC's clock), and on Fridays a week summary.
+- News: high-impact releases for the user's currencies, the chosen number of minutes before.
+
+What has been sent is remembered in data/alerts-state.json, so restarting the journal does not repeat anything.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import math
+import threading
+import time
+from datetime import datetime, timedelta
+from pathlib import Path
+
+from app.auth import allowed
+
+log = logging.getLogger("journal.alerts")
+
+CHECK_EVERY = 30  # seconds
+WARN_AT = 0.8  # share of a limit that gives the first warning
+REARM_BELOW = 0.5  # the drawdown alert can come again once it has recovered below this share of the limit
+NEWS_KEEP = 8 * 86400
+
+
+class RiskLimits:
+    """Limits per account login: {"daily_loss": 500.0, "drawdown_pct": 10.0} (either may be missing)."""
+
+    def __init__(self, path: Path):
+        self.path = path
+        self._lock = threading.Lock()
+
+    def all(self) -> dict[str, dict]:
+        try:
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        accounts = data.get("accounts") if isinstance(data, dict) else None
+        out = {}
+        for login, row in (accounts or {}).items():
+            if not isinstance(row, dict):
+                continue
+            clean = {}
+            for key in ("daily_loss", "drawdown_pct"):
+                try:
+                    value = float(row.get(key)) if row.get(key) is not None else None
+                except (TypeError, ValueError):
+                    value = None
+                if value is not None and value > 0:
+                    clean[key] = value
+            if clean:
+                out[str(login)] = clean
+        return out
+
+    def set(self, login: int, daily_loss: float | None, drawdown_pct: float | None) -> dict:
+        if daily_loss is not None and not 0 < daily_loss <= 1e9:
+            raise ValueError("The daily loss limit must be more than 0")
+        if drawdown_pct is not None and not 0 < drawdown_pct <= 100:
+            raise ValueError("The drawdown limit must be between 0 and 100%")
+        with self._lock:
+            limits = self.all()
+            row = {}
+            if daily_loss is not None:
+                row["daily_loss"] = round(float(daily_loss), 2)
+            if drawdown_pct is not None:
+                row["drawdown_pct"] = round(float(drawdown_pct), 2)
+            if row:
+                limits[str(login)] = row
+            else:
+                limits.pop(str(login), None)
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            temp = self.path.with_suffix(".tmp")
+            temp.write_text(json.dumps({"accounts": limits}, indent=1), encoding="utf-8")
+            temp.replace(self.path)
+        return limits
+
+
+def _num(value) -> float:
+    try:
+        return float(value or 0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+class Alerts:
+    def __init__(self, store, users, state_fn, data_dir: Path, push, news_feed=None, clock=time.time, tz=None):
+        self.store = store  # NotifyStore
+        self.users = users  # UserStore
+        self.state_fn = state_fn
+        self.limits = RiskLimits(data_dir / "risk.json")
+        self.state_path = data_dir / "alerts-state.json"
+        self.push = push  # Watcher.push: sends one notification to everyone who should get it
+        self.news_feed = news_feed
+        self.clock = clock
+        self.tz = tz  # None: this PC's time zone
+        self._lock = threading.Lock()
+        self._stop = threading.Event()
+
+    # --- time -------------------------------------------------------------------------------------
+    def local(self, ts: float) -> datetime:
+        return datetime.fromtimestamp(ts, self.tz) if self.tz else datetime.fromtimestamp(ts)
+
+    def day_start(self, ts: float) -> float:
+        return self.local(ts).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+
+    def week_start(self, ts: float) -> float:
+        day = self.local(ts).replace(hour=0, minute=0, second=0, microsecond=0)
+        return (day - timedelta(days=day.weekday())).timestamp()
+
+    # --- remembered state -------------------------------------------------------------------------
+    def _load(self) -> dict:
+        try:
+            data = json.loads(self.state_path.read_text(encoding="utf-8"))
+            return data if isinstance(data, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    def _save(self, data: dict) -> None:
+        try:
+            self.state_path.parent.mkdir(parents=True, exist_ok=True)
+            temp = self.state_path.with_suffix(".tmp")
+            temp.write_text(json.dumps(data, indent=1), encoding="utf-8")
+            temp.replace(self.state_path)
+        except OSError:
+            log.exception("could not save the alerts state")
+
+    # --- risk -------------------------------------------------------------------------------------
+    def risk_rows(self, state: dict, now: float) -> list[dict]:
+        """Today's result and open drawdown of every account, with its limits and how close it is."""
+        limits = self.limits.all()
+        start = self.day_start(now)
+        rows = []
+        for account in state.get("accounts") or []:
+            login = account.get("login")
+            if login is None:
+                continue
+            balance = _num(account.get("balance"))
+            equity = account.get("equity")
+            trades = [t for t in state.get("trades") or [] if t.get("login") == login]
+            if equity is None:
+                floating = sum(_num(t.get("floating")) for t in trades if t.get("status") == "open")
+            else:
+                floating = _num(equity) - balance
+            closed = sum(_num(t.get("net")) for t in trades if t.get("status") == "closed" and _num(t.get("close_time")) >= start)
+            today = round(closed + floating, 2)
+            dd = max(0.0, -floating) / balance * 100 if balance > 0 else 0.0
+            limit = limits.get(str(login), {})
+            row = {
+                "login": login,
+                "name": account.get("name") or "",
+                "currency": account.get("currency") or "USD",
+                "live": account.get("live", True) is not False,
+                "balance": round(balance, 2),
+                "floating": round(floating, 2),
+                "closed": round(closed, 2),
+                "today": today,
+                "drawdown": round(dd, 2),
+                "daily_loss": limit.get("daily_loss"),
+                "drawdown_pct": limit.get("drawdown_pct"),
+                "daily_used": None,
+                "drawdown_used": None,
+            }
+            if limit.get("daily_loss"):
+                row["daily_used"] = round(max(0.0, -today) / limit["daily_loss"], 4)
+            if limit.get("drawdown_pct"):
+                row["drawdown_used"] = round(dd / limit["drawdown_pct"], 4)
+            rows.append(row)
+        return rows
+
+    @staticmethod
+    def level(used: float | None) -> int:
+        if used is None:
+            return 0
+        return 2 if used >= 1 else 1 if used >= WARN_AT else 0
+
+    def check_risk(self, state: dict, now: float, memory: dict) -> list[int]:
+        ids = []
+        today = self.local(now).strftime("%Y-%m-%d")
+        risk = memory.setdefault("risk", {})
+        for row in self.risk_rows(state, now):
+            key = str(row["login"])
+            seen = risk.setdefault(key, {"day": today, "daily": 0, "drawdown": 0})
+            if seen.get("day") != today:
+                seen.update(day=today, daily=0)
+            if not row["live"]:
+                continue  # a closed terminal's figures are old: say nothing until it is back
+            for what, used, value, limit in (
+                ("daily", row["daily_used"], row["today"], row["daily_loss"]),
+                ("drawdown", row["drawdown_used"], row["drawdown"], row["drawdown_pct"]),
+            ):
+                level = self.level(used)
+                if what == "drawdown" and (used is None or used < REARM_BELOW):
+                    seen["drawdown"] = 0
+                if level <= int(seen.get(what) or 0):
+                    continue
+                seen[what] = level
+                data = {
+                    "what": what,
+                    "level": level,
+                    "value": value,
+                    "limit": limit,
+                    "name": str(row["login"]) + (f" {row['name']}" if row["name"] else ""),
+                    "login": row["login"],
+                    "currency": row["currency"],
+                    "balance": row["balance"],
+                    "floating": row["floating"],
+                    "closed": row["closed"],
+                }
+                ids.append(self.store.add("risk", int(row["login"]), data, ts=now))
+        return ids
+
+    # --- reports ----------------------------------------------------------------------------------
+    def summary(self, state: dict, user: dict, since: float, until: float) -> dict[str, dict]:
+        """Per account (that this user may see): closed trades in the period, open trades and balance."""
+        out = {}
+        for account in state.get("accounts") or []:
+            login = account.get("login")
+            if login is None or not allowed(user, login):
+                continue
+            trades = [t for t in state.get("trades") or [] if t.get("login") == login]
+            closed = [t for t in trades if t.get("status") == "closed" and since <= _num(t.get("close_time")) < until]
+            opened = [t for t in trades if t.get("status") == "open"]
+            if not closed and not opened and account.get("live", True) is False:
+                continue
+            bots = [t for t in closed if int(_num(t.get("magic"))) != 0]
+            manual = [t for t in closed if int(_num(t.get("magic"))) == 0]
+            best = max(closed, key=lambda t: _num(t.get("net")), default=None)
+            worst = min(closed, key=lambda t: _num(t.get("net")), default=None)
+            balance = _num(account.get("balance"))
+            floating = _num(account.get("equity")) - balance if account.get("equity") is not None else sum(_num(t.get("floating")) for t in opened)
+            out[str(login)] = {
+                "login": login,
+                "name": account.get("name") or "",
+                "currency": account.get("currency") or "USD",
+                "net": round(sum(_num(t.get("net")) for t in closed), 2),
+                "trades": len(closed),
+                "wins": sum(1 for t in closed if _num(t.get("net")) > 0),
+                "bots": round(sum(_num(t.get("net")) for t in bots), 2),
+                "manual": round(sum(_num(t.get("net")) for t in manual), 2),
+                "bot_trades": len(bots),
+                "manual_trades": len(manual),
+                "best": {"symbol": best.get("symbol") or "?", "net": round(_num(best.get("net")), 2)} if best else None,
+                "worst": {"symbol": worst.get("symbol") or "?", "net": round(_num(worst.get("net")), 2)} if worst else None,
+                "open": len(opened),
+                "floating": round(floating, 2),
+                "balance": round(balance, 2),
+            }
+        return out
+
+    def check_reports(self, state: dict, now: float, memory: dict) -> list[int]:
+        ids = []
+        local = self.local(now)
+        if local.weekday() >= 5:
+            return ids  # no trading on Saturdays; Sunday evening's open is in Monday's report
+        today = local.strftime("%Y-%m-%d")
+        sent = memory.setdefault("reports", {})
+        for user in self.users.list():
+            prefs = self.store.extra(user["id"])
+            if not (prefs.get("daily_report") or prefs.get("weekly_report")):
+                continue
+            hour, minute = (int(part) for part in str(prefs.get("report_time") or "18:00").split(":"))
+            if (local.hour, local.minute) < (hour, minute):
+                continue
+            mine = sent.setdefault(user["id"], {})
+            if prefs.get("daily_report") and mine.get("day") != today:
+                mine["day"] = today
+                since = self.day_start(now)
+                if local.weekday() == 0:
+                    since -= 2 * 86400  # Monday's report includes Sunday evening's trades
+                accounts = self.summary(state, user, since, now + 1)
+                if any(a["trades"] or a["open"] for a in accounts.values()):
+                    data = {"user": user["id"], "period": "day", "label": local.strftime("%a %b %d").replace(" 0", " "), "accounts": accounts}
+                    ids.append(self.store.add("report", None, data, ts=now))
+            if prefs.get("weekly_report") and local.weekday() == 4 and mine.get("week") != today:
+                mine["week"] = today
+                since = self.week_start(now) - 2 * 86400  # from Sunday's open
+                accounts = self.summary(state, user, since, now + 1)
+                if any(a["trades"] or a["open"] for a in accounts.values()):
+                    start = self.local(self.week_start(now))
+                    data = {"user": user["id"], "period": "week", "label": "Week of " + start.strftime("%b %d").replace(" 0", " "), "accounts": accounts}
+                    ids.append(self.store.add("report", None, data, ts=now))
+        return ids
+
+    # --- news -------------------------------------------------------------------------------------
+    def check_news(self, now: float, memory: dict) -> list[int]:
+        ids = []
+        wanted = [(user, self.store.extra(user["id"])) for user in self.users.list()]
+        wanted = [(user, prefs) for user, prefs in wanted if prefs.get("news_alert")]
+        if not wanted or self.news_feed is None:
+            return ids
+        try:
+            calendar = self.news_feed.calendar()
+        except Exception as error:  # noqa: BLE001 - no news, no heads-up
+            log.warning("news calendar: %s", error)
+            return ids
+        sent = memory.setdefault("news", {})
+        for user, prefs in wanted:
+            mine = sent.setdefault(user["id"], {})
+            for key, when in list(mine.items()):
+                if now - float(when) > NEWS_KEEP:
+                    del mine[key]
+            minutes = int(prefs.get("news_minutes") or 15)
+            currencies = set(prefs.get("news_currencies") or ["USD"])
+            for event in calendar:
+                if event.get("impact") != "High" or event.get("all_day") or event.get("currency") not in currencies:
+                    continue
+                left = float(event.get("time") or 0) - now
+                if not 0 < left <= minutes * 60 or event["id"] in mine:
+                    continue
+                mine[event["id"]] = event["time"]
+                data = {
+                    "user": user["id"],
+                    "minutes": max(1, math.ceil(left / 60 - 1e-9)),
+                    "time": event["time"],
+                    "currency": event.get("currency"),
+                    "title": event.get("title"),
+                    "impact": event.get("impact"),
+                    "forecast": event.get("forecast") or "",
+                    "previous": event.get("previous") or "",
+                }
+                ids.append(self.store.add("news", None, data, ts=now))
+        return ids
+
+    # --- the loop ---------------------------------------------------------------------------------
+    def check(self) -> list[int]:
+        with self._lock:
+            now = self.clock()
+            memory = self._load()
+            before = json.dumps(memory, sort_keys=True)
+            state = self.state_fn()
+            ids = []
+            for step in (lambda: self.check_risk(state, now, memory), lambda: self.check_reports(state, now, memory), lambda: self.check_news(now, memory)):
+                try:
+                    ids += step()
+                except Exception:  # noqa: BLE001 - one failing kind must not stop the others
+                    log.exception("alert check failed")
+            if json.dumps(memory, sort_keys=True) != before:
+                self._save(memory)
+        for note_id in ids:
+            try:
+                self.push(note_id)
+            except Exception:  # noqa: BLE001
+                log.exception("could not send alert %s", note_id)
+        return ids
+
+    def _loop(self) -> None:
+        self._stop.wait(20)
+        while not self._stop.is_set():
+            try:
+                self.check()
+            except Exception:  # noqa: BLE001
+                log.exception("alerts check failed")
+            self._stop.wait(CHECK_EVERY)
+
+    def start(self) -> None:
+        threading.Thread(target=self._loop, name="journal-alerts", daemon=True).start()
+
+    def stop(self) -> None:
+        self._stop.set()

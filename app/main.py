@@ -16,7 +16,8 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field, field_validator
 
 from app.archive import Archive
-from app import auth, network, tls
+from app import auth, backup, export, network, tls
+from app.alerts import Alerts
 from app.friday import FridayCloseout
 from app.news import NewsFeed
 from app.notify import NotifyStore, Watcher, send_ntfy, send_telegram, link_telegram, TELEGRAM_TOKEN
@@ -36,6 +37,8 @@ LOG_DIR = DATA / "logs"
 QUOTES_DIR = DATA / "quotes"
 WATCHLIST_PATH = DATA / "watchlist.json"
 QUOTES_STALE_SECONDS = 15
+# A backup restored from Settings waits until now, before anything below opens the data.
+RESTORED = backup.apply_pending(DATA)
 
 log = logging.getLogger("journal")
 
@@ -172,7 +175,10 @@ def startup() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     supervisor = Supervisor()
     supervisor.start()
+    if RESTORED:
+        log.info("restored %s files from a backup", len(RESTORED))
     watcher.start()  # notifications for closed trades
+    alerts.start()  # risk limits, daily and weekly reports, news heads-up
     friday.start()  # Friday close-out (off until switched on in Settings)
     weekend.start(ROOT)  # closes MetaTrader for the weekend and reopens it after (mt5-weekend.ps1)
     network.start(app, DATA)  # links through Tailscale and NetBird
@@ -392,6 +398,13 @@ class NotifyPrefsIn(BaseModel):
     ntfy: bool | None = None
     server: str | None = None
     new_topic: bool | None = None
+    risk: bool | None = None
+    daily_report: bool | None = None
+    weekly_report: bool | None = None
+    report_time: str | None = None
+    news_alert: bool | None = None
+    news_minutes: int | None = None
+    news_currencies: list[str] | None = None
 
 
 class SeenIn(BaseModel):
@@ -572,6 +585,106 @@ def _full_state() -> dict:
 
 watcher = Watcher(notes_store, users, _full_state, DATA / "notify-seen.json")
 friday = FridayCloseout(DATA, _snapshots, notes_store, watcher)
+alerts = Alerts(notes_store, users, _full_state, DATA, push=lambda note_id: watcher.push(note_id), news_feed=news_feed)
+
+
+# --- risk limits ---------------------------------------------------------------------------------
+class RiskIn(BaseModel):
+    daily_loss: float | None = None
+    drawdown_pct: float | None = None
+
+
+def _risk_view(user: dict) -> dict:
+    rows = [row for row in alerts.risk_rows(_full_state(), time.time()) if auth.allowed(user, row["login"])]
+    return {"accounts": rows, "can_edit": bool(user.get("admin")), "warn_at": 0.8}
+
+
+@app.get("/api/risk")
+def get_risk(request: Request) -> dict:
+    return _risk_view(_user(request))
+
+
+@app.put("/api/risk/{login}")
+def put_risk(login: int, body: RiskIn, request: Request) -> dict:
+    user = _user(request)
+    if not user.get("admin"):
+        raise HTTPException(status_code=403, detail="Only an admin can change risk limits")
+    if login <= 0:
+        raise HTTPException(status_code=400, detail="Invalid account")
+    try:
+        alerts.limits.set(login, body.daily_loss, body.drawdown_pct)
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error))
+    return _risk_view(user)
+
+
+# --- export --------------------------------------------------------------------------------------
+class ExportIn(BaseModel):
+    name: str = "trades"
+    sheet: str = "Trades"
+    columns: list[str]
+    rows: list[list[str | float | int | bool | None]]
+
+
+@app.post("/api/export/xlsx")
+def export_xlsx(body: ExportIn) -> Response:
+    """An Excel file of the rows the page sends (the trades it shows, as filtered there)."""
+    if len(body.rows) > export.MAX_ROWS or len(body.columns) > export.MAX_COLUMNS:
+        raise HTTPException(status_code=400, detail="Too many rows to export")
+    name = "".join(ch for ch in body.name if ch.isalnum() or ch in "-_ ").strip()[:80] or "trades"
+    return Response(
+        export.xlsx(body.columns, body.rows, body.sheet),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="{name}.xlsx"', "Cache-Control": "no-store"},
+    )
+
+
+# --- backup and restore ----------------------------------------------------------------------------
+def _backup_admin(request: Request) -> dict:
+    user = _user(request)
+    if not user.get("admin"):
+        raise HTTPException(status_code=403, detail="Only an admin can back up or restore the Journal")
+    return user
+
+
+@app.get("/api/backup")
+def download_backup(request: Request) -> Response:
+    _backup_admin(request)
+    name = time.strftime("journal-backup-%Y-%m-%d-%H%M.zip")
+    return Response(
+        backup.make(DATA),
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"},
+    )
+
+
+@app.get("/api/backup/status")
+def backup_status(request: Request) -> dict:
+    _backup_admin(request)
+    return {"pending": backup.pending(DATA), "restored": len(RESTORED)}
+
+
+@app.post("/api/backup/restore")
+async def restore_backup(request: Request) -> dict:
+    """The zip is the request body. It is checked now and put in place the next time the Journal starts."""
+    _backup_admin(request)
+    blob = await request.body()
+    if not blob:
+        raise HTTPException(status_code=400, detail="Choose a backup file first")
+    if len(blob) > 500 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="That backup is too large")
+    try:
+        result = backup.stage(DATA, blob)
+    except backup.BackupError as error:
+        raise HTTPException(status_code=400, detail=str(error))
+    return {"ok": True, **result, "pending": backup.pending(DATA)}
+
+
+@app.delete("/api/backup/pending")
+def cancel_restore(request: Request) -> dict:
+    _backup_admin(request)
+    backup.cancel(DATA)
+    return {"pending": None}
 
 
 class FridayIn(BaseModel):
@@ -710,7 +823,9 @@ def save_note(login: int, position_id: int, body: NoteIn, request: Request) -> d
 
 @app.get("/")
 def home() -> FileResponse:
-    return FileResponse(STATIC / "index.html")
+    # Browsers must check for a newer page each time (a quick "not modified" when nothing changed), so phones
+    # pick up an update without a hard refresh. The page names its script and styles with ?v= versions.
+    return FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/styles.css")

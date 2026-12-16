@@ -30,6 +30,18 @@ KEEP = 500  # notifications kept
 NTFY_SERVER = "https://ntfy.sh"
 TELEGRAM_API = "https://api.telegram.org"
 TELEGRAM_TOKEN = re.compile(r"^\d{5,12}:[A-Za-z0-9_-]{30,64}$")
+# More kinds of message, each switched on or off per user (Settings > Notifications).
+EXTRA_DEFAULTS = {
+    "risk": True,  # risk limit warnings (limits are set per account in Settings > Risk alerts)
+    "daily_report": False,  # end-of-day summary, Monday to Friday
+    "weekly_report": False,  # week summary, Fridays
+    "report_time": "18:00",  # local time on this PC
+    "news_alert": False,  # heads-up before high-impact releases
+    "news_minutes": 15,
+    "news_currencies": ["USD"],
+}
+NEWS_CURRENCIES = ("USD", "EUR", "GBP", "JPY", "CNY", "CAD", "AUD", "NZD", "CHF")
+TIME_TEXT = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 
 
 def money(value: float, currency: str) -> str:
@@ -72,6 +84,10 @@ class NotifyStore:
                 topic TEXT NOT NULL DEFAULT '',
                 server TEXT NOT NULL DEFAULT ''
             );
+            CREATE TABLE IF NOT EXISTS notify_extra (
+                user_id TEXT PRIMARY KEY,
+                data TEXT NOT NULL DEFAULT '{}'
+            );
             """
         )
         self._conn.commit()
@@ -106,7 +122,8 @@ class NotifyStore:
         ]
 
     def for_user(self, user: dict, limit: int = 60) -> list[dict]:
-        rows = [row for row in self._rows(limit=KEEP) if row["login"] is None or allowed(user, row["login"])]
+        prefs = self.prefs(user["id"])
+        rows = [row for row in self._rows(limit=KEEP) if visible(row, user, prefs)]
         return [render(row, user) for row in rows[:limit]]
 
     def latest_id(self) -> int:
@@ -135,9 +152,50 @@ class NotifyStore:
             "ntfy": bool(row[2]),
             "topic": row[3],
             "server": row[4] or NTFY_SERVER,
+            **self.extra(user_id),
         }
 
+    def extra(self, user_id: str) -> dict:
+        with self._lock:
+            row = self._conn.execute("SELECT data FROM notify_extra WHERE user_id = ?", (user_id,)).fetchone()
+        try:
+            saved = json.loads(row[0]) if row else {}
+        except ValueError:
+            saved = {}
+        out = json.loads(json.dumps(EXTRA_DEFAULTS))
+        for key in out:
+            if key in saved:
+                out[key] = saved[key]
+        return out
+
+    def set_extra(self, user_id: str, values: dict) -> dict:
+        current = self.extra(user_id)
+        for key in ("risk", "daily_report", "weekly_report", "news_alert"):
+            if values.get(key) is not None:
+                current[key] = bool(values[key])
+        if values.get("report_time") is not None:
+            text = str(values["report_time"]).strip()
+            if not TIME_TEXT.match(text):
+                raise ValueError("The report time must look like 18:00")
+            current["report_time"] = text
+        if values.get("news_minutes") is not None:
+            minutes = int(values["news_minutes"])
+            if not 1 <= minutes <= 120:
+                raise ValueError("The news heads-up must be 1 to 120 minutes before")
+            current["news_minutes"] = minutes
+        if values.get("news_currencies") is not None:
+            picked = [str(c).upper() for c in values["news_currencies"] if str(c).upper() in NEWS_CURRENCIES]
+            current["news_currencies"] = sorted(set(picked), key=NEWS_CURRENCIES.index) or ["USD"]
+        with self._lock:
+            self._conn.execute(
+                "INSERT INTO notify_extra (user_id, data) VALUES (?, ?) ON CONFLICT(user_id) DO UPDATE SET data = excluded.data",
+                (user_id, json.dumps(current)),
+            )
+            self._conn.commit()
+        return current
+
     def set_prefs(self, user_id: str, values: dict) -> dict:
+        self.set_extra(user_id, values)  # checks its values before anything is saved
         current = self.prefs(user_id)
         for key in ("closed", "ntfy"):
             if values.get(key) is not None:
@@ -192,14 +250,95 @@ class NotifyStore:
 
     def summary(self, user: dict) -> dict:
         prefs = self.prefs(user["id"])
-        rows = [
-            row
-            for row in self._rows("WHERE id > ?", (prefs["seen_id"],), limit=KEEP)
-            if row["login"] is None or allowed(user, row["login"])
-        ]
-        if not prefs["closed"]:
-            rows = [row for row in rows if row["kind"] != "closed"]
+        rows = [row for row in self._rows("WHERE id > ?", (prefs["seen_id"],), limit=KEEP) if visible(row, user, prefs)]
         return {"unread": len(rows), "latest": self.latest_id(), "seen": prefs["seen_id"]}
+
+
+def visible(row: dict, user: dict, prefs: dict) -> bool:
+    """Is this notification for this user? (their accounts, addressed to them, and a kind they want)"""
+    if row["login"] is not None and not allowed(user, row["login"]):
+        return False
+    target = (row.get("data") or {}).get("user")
+    if target and target != user["id"]:
+        return False
+    if row["kind"] == "closed" and not prefs.get("closed", True):
+        return False
+    if row["kind"] == "risk" and not prefs.get("risk", True):
+        return False
+    return True
+
+
+def _clock(ts: float) -> str:
+    """9:30 AM, in this PC's time zone."""
+    from datetime import datetime
+
+    return datetime.fromtimestamp(ts).strftime("%I:%M %p").lstrip("0")
+
+
+def _render_risk(data: dict) -> tuple[str, str]:
+    currency = data.get("currency") or "USD"
+    who = data.get("name") or str(data.get("login") or "")
+    hit = int(data.get("level") or 0) >= 2
+    if data.get("what") == "drawdown":
+        dd, limit = float(data.get("value") or 0), float(data.get("limit") or 0)
+        title = f"{'Drawdown limit hit' if hit else 'Drawdown warning'} on {who}: {dd:.1f}% (limit {limit:g}%)"
+        body = f"Open trades {money(float(data.get('floating') or 0), currency)} · Balance {balance_text(float(data.get('balance') or 0), currency)}"
+    else:
+        today, limit = float(data.get("value") or 0), float(data.get("limit") or 0)
+        title = f"{'Daily loss limit hit' if hit else 'Daily loss warning'} on {who}: {money(today, currency)} of {money(-limit, currency)}"
+        body = (
+            f"Closed today {money(float(data.get('closed') or 0), currency)}, open trades {money(float(data.get('floating') or 0), currency)}"
+            f" · Balance {balance_text(float(data.get('balance') or 0), currency)}"
+        )
+    return title, body
+
+
+def _render_report(data: dict, user: dict) -> tuple[str, str]:
+    accounts = [a for login, a in (data.get("accounts") or {}).items() if allowed(user, login)]
+    label = data.get("label") or ""
+    kind = "Weekly report" if data.get("period") == "week" else "Daily report"
+    currencies = sorted({a.get("currency") or "USD" for a in accounts}) or ["USD"]
+    totals = []
+    for currency in currencies:
+        mine = [a for a in accounts if (a.get("currency") or "USD") == currency]
+        totals.append(money(round(sum(float(a.get("net") or 0) for a in mine), 2), currency))
+    title = f"{kind} · {label}: {', '.join(totals)}"
+    count = sum(int(a.get("trades") or 0) for a in accounts)
+    wins = sum(int(a.get("wins") or 0) for a in accounts)
+    lines = [f"{count} trade{'s' if count != 1 else ''} closed" + (f" · {wins} won ({wins / count * 100:.0f}%)" if count else "")]
+    best = max((a["best"] for a in accounts if a.get("best")), key=lambda t: t["net"], default=None)
+    worst = min((a["worst"] for a in accounts if a.get("worst")), key=lambda t: t["net"], default=None)
+    cur = currencies[0]
+    if best and best["net"] > 0:
+        lines.append(f"Best {best['symbol']} {money(best['net'], cur)}" + (f" · Worst {worst['symbol']} {money(worst['net'], cur)}" if worst and worst["net"] < 0 else ""))
+    elif worst and worst["net"] < 0:
+        lines.append(f"Worst {worst['symbol']} {money(worst['net'], cur)}")
+    bots = sum(float(a.get("bots") or 0) for a in accounts)
+    manual = sum(float(a.get("manual") or 0) for a in accounts)
+    if any(a.get("manual_trades") for a in accounts) and any(a.get("bot_trades") for a in accounts):
+        lines.append(f"Bots {money(round(bots, 2), cur)} · Manual {money(round(manual, 2), cur)}")
+    if len(accounts) > 1:
+        for a in sorted(accounts, key=lambda a: str(a.get("login"))):
+            lines.append(f"{a.get('login')}{' ' + a['name'] if a.get('name') else ''}: {money(float(a.get('net') or 0), a.get('currency') or 'USD')} ({int(a.get('trades') or 0)} trades)")
+    open_count = sum(int(a.get("open") or 0) for a in accounts)
+    if open_count:
+        floating = round(sum(float(a.get("floating") or 0) for a in accounts), 2)
+        lines.append(f"Open: {open_count} trade{'s' if open_count != 1 else ''}, {money(floating, cur)} floating")
+    for currency in currencies:
+        balance = sum(float(a.get("balance") or 0) for a in accounts if (a.get("currency") or "USD") == currency)
+        lines.append(f"{'Total balance' if len(accounts) > 1 else 'Balance'} {balance_text(balance, currency)}")
+    return title, "\n".join(lines)
+
+
+def _render_news(data: dict) -> tuple[str, str]:
+    minutes = int(data.get("minutes") or 0)
+    title = f"In {minutes} min: {data.get('currency') or ''} {data.get('title') or 'news'}".replace("  ", " ")
+    parts = [f"{data.get('impact') or 'High'} impact", f"at {_clock(float(data.get('time') or 0))}"]
+    if data.get("forecast"):
+        parts.append(f"Forecast {data['forecast']}")
+    if data.get("previous"):
+        parts.append(f"Previous {data['previous']}")
+    return title, " · ".join(parts)
 
 
 def render(row: dict, user: dict) -> dict:
@@ -241,6 +380,12 @@ def render(row: dict, user: dict) -> dict:
         body = ". ".join(lines)
     elif row["kind"] == "test":
         title, body = "Test notification", "Notifications from the Journal are working."
+    elif row["kind"] == "risk":
+        title, body = _render_risk(data)
+    elif row["kind"] == "report":
+        title, body = _render_report(data, user)
+    elif row["kind"] == "news":
+        title, body = _render_news(data)
     return {
         "id": row["id"],
         "ts": row["ts"],
@@ -405,15 +550,14 @@ class Watcher:
             return
         row = rows[0]
         for user in self.users.list():
-            if row["login"] is not None and not allowed(user, row["login"]):
-                continue
             prefs = self.store.prefs(user["id"])
-            if row["kind"] == "closed" and not prefs["closed"]:
+            if not visible(row, user, prefs):
                 continue
             message = render(row, user)
             if prefs["ntfy"] and prefs["topic"]:
                 net = float(row["data"].get("net") or 0)
                 tags = ["chart_with_upwards_trend"] if net > 0 else ["chart_with_downwards_trend"] if net < 0 else []
+                tags = {"risk": ["warning"], "news": ["newspaper"], "report": ["bar_chart"]}.get(row["kind"], tags)
                 threading.Thread(
                     target=self._send, args=(prefs["server"], prefs["topic"], message["title"], message["body"], tags),
                     daemon=True,

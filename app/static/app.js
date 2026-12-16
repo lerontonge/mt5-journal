@@ -4,6 +4,7 @@ const filters = {
   account: localStorage.getItem("journal-account") || "all",
   q: "",
   day: "",
+  tag: "",
 };
 
 const view = (() => {
@@ -332,6 +333,7 @@ function filteredTrades() {
     } else if (filters.range !== "all" && now - stamp > window) return false;
     if (filters.status !== "all" && trade.status !== filters.status) return false;
     if (filters.account !== "all" && `${trade.login}@${trade.server}` !== filters.account) return false;
+    if (!tagMatches(trade)) return false;
     if (!query) return true;
     const haystack = [trade.symbol, trade.comment, trade.note, trade.account, trade.magic, ...(trade.tags || [])]
       .join(" ")
@@ -530,7 +532,7 @@ function showPage(name) {
     renderEditor();
   }
   if (insights) renderInsights();
-  if (settings) { renderMe(); loadUsers(); loadNotifySettings(); loadNetwork(); loadTelegram(); loadFriday(true); }
+  if (settings) { renderMe(); loadUsers(); loadNotifySettings(); loadNetwork(); loadTelegram(); loadFriday(true); loadRisk(true); loadBackupStatus(); }
   requestAnimationFrame(() => replayCharts($(`page-${name}`)));
   if (settings) renderTerminals();
   if (watchlist) startWatch();
@@ -564,6 +566,7 @@ function applyAccount(key) {
 }
 
 function renderTable() {
+  renderTagFilter();
   const scroller = $("table-scroll");
   const top = scroller.scrollTop;
   const trades = filteredTrades();
@@ -645,6 +648,7 @@ function renderEditor() {
   $("note").value = trade.note || "";
   $("save-state").textContent = "";
   renderStars();
+  renderTagSuggest();
 }
 
 function renderStars() {
@@ -673,9 +677,10 @@ async function selectTrade(key) {
 async function saveNote() {
   const trade = selectedTrade();
   if (!trade) return;
+  const sentTags = $("tags").value;
   const body = {
     note: $("note").value,
-    tags: $("tags").value.split(",").map((tag) => tag.trim()).filter(Boolean),
+    tags: sentTags.split(",").map((tag) => tag.trim()).filter(Boolean),
     rating,
   };
   $("save-state").textContent = "Saving…";
@@ -688,12 +693,17 @@ async function saveNote() {
     $("save-state").textContent = "Save failed";
     return;
   }
-  trade.note = body.note;
-  trade.tags = body.tags;
-  trade.rating = body.rating;
+  let saved = body;
+  try { saved = await response.json(); } catch (error) {}
+  trade.note = saved.note;
+  trade.tags = saved.tags || []; // as the server keeps them: lower case, no repeats
+  trade.rating = saved.rating;
+  if (trade.key === selectedKey && $("tags").value === sentTags) $("tags").value = trade.tags.join(", ");
   dirty = false;
   $("save-state").textContent = "Saved";
+  tagFilterStamp = "";
   renderTable();
+  renderTagSuggest();
 }
 
 function isoDate(date) {
@@ -1498,6 +1508,7 @@ function syncMrControls() {
 }
 
 function renderDashboard() {
+  renderRiskCard();
   const days = monthDays();
   const nowDate = new Date();
   const chartDays = view.year === nowDate.getFullYear() && view.month === nowDate.getMonth()
@@ -2264,7 +2275,8 @@ function renderInsights() {
   paintChart($("session-insight"), insightBarChart(sessions));
   paintChart($("time-insight"), insightBarChart(buckets));
   renderMoreInsights(closed);
-  ["side", "hold", "streak", "lot", "edge", "pace", "cost", "extreme"].forEach((name) => settle($(`${name}-insight`)));
+  renderTagInsights(closed);
+  ["side", "hold", "streak", "lot", "edge", "pace", "cost", "extreme", "tag", "rating"].forEach((name) => settle($(`${name}-insight`)));
 }
 
 // ---- more insights: all from closed trades of the selected account ----
@@ -4535,6 +4547,7 @@ function renderNotifySettings() {
     : !secure ? "Needs the Journal opened over HTTPS on this device"
     : denied ? "Blocked in this browser's site settings"
     : "Pop-up notifications while the Journal is open";
+  renderNotifyExtra();
 }
 
 async function loadNotifySettings() {
@@ -5001,6 +5014,483 @@ function bindNews() {
   setInterval(() => { if (!$("page-news").hidden) { if (Date.now() - newsLoadedAt > 300000) loadNews(false); else renderNews(); } }, 60000);
 }
 
+// ---------------------------------------------------------------------------------------------
+// Tags: filter the trade list by tag, suggest tags you've used before, and P/L by tag and rating.
+// ---------------------------------------------------------------------------------------------
+const UNTAGGED = " untagged"; // saved tags never start with a space, so this can't clash with one
+let tagFilterStamp = "";
+
+function tagCounts() {
+  const counts = new Map();
+  for (const trade of (state && state.trades) || []) {
+    for (const tag of trade.tags || []) counts.set(tag, (counts.get(tag) || 0) + 1);
+  }
+  return [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+}
+
+function tagMatches(trade) {
+  if (!filters.tag) return true;
+  const tags = trade.tags || [];
+  return filters.tag === UNTAGGED ? tags.length === 0 : tags.includes(filters.tag);
+}
+
+function renderTagFilter() {
+  const select = $("tag-filter");
+  if (!select || !state) return;
+  const tags = tagCounts();
+  if (filters.tag && filters.tag !== UNTAGGED && !tags.some(([tag]) => tag === filters.tag)) filters.tag = "";
+  const stamp = `${tags.map(([tag, n]) => `${tag}:${n}`).join("|")}|${filters.tag}`;
+  if (stamp === tagFilterStamp) return;
+  tagFilterStamp = stamp;
+  select.innerHTML = `<option value="">All tags</option><option value="${UNTAGGED}">Untagged</option>`
+    + tags.map(([tag, n]) => `<option value="${esc(tag)}">${esc(tag)} (${n})</option>`).join("");
+  select.value = filters.tag;
+}
+
+function typedTags() {
+  return $("tags").value.split(",").map((tag) => tag.trim().toLowerCase()).filter(Boolean);
+}
+
+function renderTagSuggest() {
+  const box = $("tag-suggest");
+  if (!box) return;
+  const have = new Set(typedTags());
+  const list = tagCounts().map(([tag]) => tag).filter((tag) => !have.has(tag)).slice(0, 10);
+  box.hidden = !list.length;
+  box.innerHTML = list.map((tag) => `<button type="button" class="chip" data-add-tag="${esc(tag)}"><span aria-hidden="true">+</span> ${esc(tag)}</button>`).join("");
+}
+
+function renderTagInsights(closed) {
+  const groups = new Map();
+  const untagged = [];
+  for (const trade of closed) {
+    const tags = trade.tags || [];
+    if (!tags.length) untagged.push(trade);
+    for (const tag of tags) {
+      if (!groups.has(tag)) groups.set(tag, []);
+      groups.get(tag).push(trade);
+    }
+  }
+  const tagBox = $("tag-insight");
+  if (!groups.size) {
+    tagBox.innerHTML = `<p class="sub">No tagged trades yet. Tag trades on the Trades page (for example breakout, news, mistake) to compare them here.</p>`;
+  } else {
+    const rows = [...groups.entries()].map(([tag, list]) => insGroup(tag, list)).sort((a, b) => b.net - a.net).slice(0, 12);
+    if (untagged.length) rows.push(insGroup("Untagged", untagged));
+    tagBox.innerHTML = insightBars(rows);
+  }
+  const rated = [5, 4, 3, 2, 1].map((stars) => insGroup(`${stars} star${stars === 1 ? "" : "s"}`, closed.filter((trade) => trade.rating === stars))).filter((row) => row.count);
+  $("rating-insight").innerHTML = rated.length ? insightBars(rated) : `<p class="sub">No rated trades yet. Give a trade 1 to 5 stars on the Trades page.</p>`;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Export the trades the Trades page shows (its range, status, tag and search) as CSV or Excel.
+// ---------------------------------------------------------------------------------------------
+const EXPORT_COLUMNS = ["Account", "Account name", "Ticket", "Symbol", "Side", "Volume", "Open time", "Close time", "Open price", "Close price", "Stop loss", "Take profit", "Profit", "Commission", "Swap", "Fee", "Net", "Currency", "Status", "Exit", "Magic", "Placed by", "Comment", "Tags", "Rating", "Note"];
+
+function exportNumber(value) {
+  const number = Number(value);
+  return value == null || value === "" || !Number.isFinite(number) ? null : Math.round(number * 1e8) / 1e8;
+}
+function localStamp(ts) {
+  if (!ts) return "";
+  const date = new Date(ts * 1000);
+  const two = (n) => String(n).padStart(2, "0");
+  return `${isoDate(date)} ${two(date.getHours())}:${two(date.getMinutes())}:${two(date.getSeconds())}`;
+}
+function exportRows() {
+  return filteredTrades().map((t) => {
+    const magic = Number(t.magic || 0);
+    return [
+      t.login, t.account || "", t.position_id, t.symbol, t.side, exportNumber(t.volume),
+      localStamp(t.open_time), localStamp(t.close_time), exportNumber(t.open_price), exportNumber(t.close_price),
+      t.sl ? exportNumber(t.sl) : null, t.tp ? exportNumber(t.tp) : null,
+      exportNumber(t.profit), exportNumber(t.commission), exportNumber(t.swap), exportNumber(t.fee), exportNumber(t.net),
+      t.currency || "", t.status, t.exit || "", magic, magic ? "Bot" : "Manual", t.comment || "",
+      (t.tags || []).join(", "), t.rating || null, t.note || "",
+    ];
+  });
+}
+function csvCell(value) {
+  if (value == null) return "";
+  if (typeof value === "number") return String(value);
+  let text = String(value);
+  if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`; // a spreadsheet must not read a note as a formula
+  return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+}
+function exportName() {
+  const scope = filters.account === "all" ? "all-accounts" : filters.account.split("@")[0];
+  return `trades-${scope}-${isoDate(new Date())}`;
+}
+function saveBlob(blob, name) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = name;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+}
+async function exportTrades(kind) {
+  const rows = exportRows();
+  const count = $("count");
+  if (!rows.length) { count.textContent = "Nothing to export in this filter"; return; }
+  if (kind === "csv") {
+    const text = [EXPORT_COLUMNS, ...rows].map((row) => row.map(csvCell).join(",")).join("\r\n");
+    saveBlob(new Blob(["﻿" + text], { type: "text/csv;charset=utf-8" }), `${exportName()}.csv`);
+    return;
+  }
+  const label = $("export-btn");
+  label.disabled = true;
+  try {
+    const response = await fetch("/api/export/xlsx", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: exportName(), sheet: "Trades", columns: EXPORT_COLUMNS, rows }),
+    });
+    if (response.status === 401) return signedOut();
+    if (!response.ok) throw new Error("Export failed");
+    saveBlob(await response.blob(), `${exportName()}.xlsx`);
+  } catch (error) {
+    count.textContent = "Excel export failed. Try CSV.";
+  } finally { label.disabled = false; }
+}
+function openExportMenu(open) {
+  $("export-menu").hidden = !open;
+  $("export-btn").setAttribute("aria-expanded", String(open));
+}
+
+// ---------------------------------------------------------------------------------------------
+// Risk: today's result and open drawdown against the limits, on the Overview and in Settings.
+// ---------------------------------------------------------------------------------------------
+let riskState = null;
+let riskLoadedAt = 0;
+let riskBusy = false;
+
+async function loadRisk(force) {
+  if (riskBusy || (!force && Date.now() - riskLoadedAt < 15000)) return;
+  riskBusy = true;
+  try {
+    riskState = await api("GET", "/api/risk");
+    riskLoadedAt = Date.now();
+  } catch (error) {
+    if (error.status === 401) return signedOut();
+  } finally { riskBusy = false; }
+  renderRiskCard();
+  renderRiskSettings();
+}
+
+// A wavy progress bar (Material 3 Expressive): the wave is how much of the limit is used.
+function wavyBar(used, level) {
+  const share = Math.max(0, Math.min(1, Number(used) || 0));
+  const width = 240;
+  const end = share * width;
+  let wave = "";
+  for (let x = 0; x <= end + 0.01; x += 2) wave += `${x ? " L" : "M"}${x.toFixed(1)} ${(7 + 2.6 * Math.sin((x / 18) * 2 * Math.PI)).toFixed(2)}`;
+  const gap = end > 0 ? 6 : 0;
+  const track = end + gap < width - 3 ? `<path class="wv-track" d="M${(end + gap).toFixed(1)} 7 H${width - 4}"/><circle class="wv-stop" cx="${width - 2}" cy="7" r="2"/>` : "";
+  return `<svg class="wavy ${level}" viewBox="0 0 ${width} 14" preserveAspectRatio="none" aria-hidden="true">${track}${end > 0 ? `<path class="wv-fill" d="${wave}"/>` : ""}</svg>`;
+}
+function riskLevel(used) { return used == null ? "" : used >= 1 ? "hit" : used >= 0.8 ? "warn" : "ok"; }
+
+function riskLines(row) {
+  const out = [];
+  if (row.daily_loss) {
+    const level = riskLevel(row.daily_used);
+    out.push(`<div class="risk-line ${level}">
+      <div class="risk-label"><span>Today</span><strong class="${tone(row.today)}">${esc(amount("pnl", row.today, row.currency))}</strong><small>of ${esc(amount("pnl", -row.daily_loss, row.currency))} limit</small></div>
+      ${wavyBar(row.daily_used, level)}
+    </div>`);
+  }
+  if (row.drawdown_pct) {
+    const level = riskLevel(row.drawdown_used);
+    out.push(`<div class="risk-line ${level}">
+      <div class="risk-label"><span>Open drawdown</span><strong class="${row.drawdown > 0 ? "loss" : ""}">${row.drawdown.toFixed(1)}%</strong><small>of ${row.drawdown_pct}% limit</small></div>
+      ${wavyBar(row.drawdown_used, level)}
+    </div>`);
+  }
+  return out.join("");
+}
+
+function renderRiskCard() {
+  const card = $("risk-card");
+  if (!card) return;
+  const rows = ((riskState && riskState.accounts) || [])
+    .filter((row) => row.daily_loss || row.drawdown_pct)
+    .filter((row) => filters.account === "all" || String(filters.account).split("@")[0] === String(row.login));
+  card.hidden = !rows.length;
+  if (!rows.length) { card.innerHTML = ""; return; }
+  const worst = Math.max(...rows.map((row) => Math.max(row.daily_used || 0, row.drawdown_used || 0)));
+  const head = worst >= 1 ? "Limit reached" : worst >= 0.8 ? "Close to a limit" : "Within limits";
+  card.dataset.level = riskLevel(worst);
+  card.innerHTML = `<div class="risk-head"><h2>Risk Today</h2><span class="risk-pill">${esc(head)}</span>${me && me.admin ? `<a class="linkish" href="#settings-risk" data-goto-risk>Limits</a>` : ""}</div>
+    <div class="risk-grid">${rows.map((row) => `<div class="risk-acct${row.live ? "" : " stale"}">
+      <div class="risk-name"><b>${esc(row.login)}</b>${row.name ? `<span>${esc(row.name)}</span>` : ""}${row.live ? "" : `<em>offline</em>`}</div>
+      ${riskLines(row)}
+    </div>`).join("")}</div>`;
+}
+
+function renderRiskSettings() {
+  const box = $("risk-rows");
+  if (!box || !riskState) return;
+  const rows = riskState.accounts || [];
+  if (!rows.length) { box.innerHTML = `<p class="sub">No trading accounts yet.</p>`; return; }
+  if (box.contains(document.activeElement) && document.activeElement.tagName === "INPUT") return; // don't wipe what is being typed
+  const edit = riskState.can_edit;
+  box.innerHTML = rows.map((row) => `<form class="risk-row" data-risk-login="${esc(row.login)}">
+    <div class="risk-row-head"><b>${esc(row.login)}</b>${row.name ? `<span>${esc(row.name)}</span>` : ""}<small>Today ${esc(amount("pnl", row.today, row.currency))} · open drawdown ${row.drawdown.toFixed(1)}%</small></div>
+    <label>Daily loss limit (${esc(row.currency)})<input name="daily_loss" type="number" inputmode="decimal" min="0" step="any" placeholder="Off" value="${row.daily_loss == null ? "" : esc(row.daily_loss)}" ${edit ? "" : "disabled"}/></label>
+    <label>Open drawdown limit (%)<input name="drawdown_pct" type="number" inputmode="decimal" min="0" max="100" step="any" placeholder="Off" value="${row.drawdown_pct == null ? "" : esc(row.drawdown_pct)}" ${edit ? "" : "disabled"}/></label>
+    ${edit ? `<button type="submit" class="btn filled">Save</button>` : ""}
+  </form>`).join("") + (edit ? "" : `<p class="sub">Only an admin can change the limits.</p>`);
+}
+
+async function saveRisk(form) {
+  const login = form.dataset.riskLogin;
+  const read = (name) => {
+    const text = form.elements[name].value.trim();
+    return text === "" ? null : Number(text);
+  };
+  const body = { daily_loss: read("daily_loss"), drawdown_pct: read("drawdown_pct") };
+  const msg = $("risk-msg");
+  if ([body.daily_loss, body.drawdown_pct].some((value) => value !== null && !(value > 0))) { msg.textContent = "Limits must be more than 0, or empty for off."; return; }
+  msg.textContent = "Saving…";
+  try {
+    riskState = await api("PUT", `/api/risk/${encodeURIComponent(login)}`, body);
+    riskLoadedAt = Date.now();
+    msg.textContent = `Saved for ${login}.`;
+    document.activeElement.blur();
+    renderRiskSettings();
+    renderRiskCard();
+  } catch (error) {
+    if (error.status === 401) return signedOut();
+    msg.textContent = error.message;
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// More notifications: risk alerts, daily and weekly reports, and a heads-up before big news.
+// ---------------------------------------------------------------------------------------------
+const NEWS_ALERT_CURRENCIES = ["USD", "EUR", "GBP", "JPY", "CNY", "CAD", "AUD", "NZD", "CHF"];
+function renderNotifyExtra() {
+  if (!notifyPrefs || !$("nt-risk")) return;
+  setToggle("nt-risk", notifyPrefs.risk !== false);
+  setToggle("nt-daily", notifyPrefs.daily_report);
+  setToggle("nt-weekly", notifyPrefs.weekly_report);
+  setToggle("nt-news", notifyPrefs.news_alert);
+  const time = $("nt-report-time");
+  if (document.activeElement !== time) time.value = notifyPrefs.report_time || "18:00";
+  time.disabled = !(notifyPrefs.daily_report || notifyPrefs.weekly_report);
+  $("nt-news-more").hidden = !notifyPrefs.news_alert;
+  $("nt-news-minutes").value = String(notifyPrefs.news_minutes || 15);
+  const picked = new Set(notifyPrefs.news_currencies || ["USD"]);
+  $("nt-news-cur").innerHTML = NEWS_ALERT_CURRENCIES.map((code) => `<button type="button" class="chip filter${picked.has(code) ? " on" : ""}" data-news-alert-cur="${code}" aria-pressed="${picked.has(code)}">${code}</button>`).join("");
+}
+async function saveNotifyExtra(values) {
+  const msg = $("nt-extra-msg");
+  msg.textContent = "";
+  try { notifyPrefs = await api("PUT", "/api/notifications/prefs", values); renderNotifySettings(); }
+  catch (error) {
+    if (error.status === 401) return signedOut();
+    msg.textContent = error.message;
+    renderNotifyExtra();
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Backup and restore (admins).
+// ---------------------------------------------------------------------------------------------
+function renderBackup(status) {
+  const pending = status && status.pending;
+  $("backup-pending").hidden = !pending;
+  if (pending) {
+    const when = pending.created ? ` made ${new Date(pending.created * 1000).toLocaleString()}` : "";
+    $("backup-pending-text").textContent = `A backup${when} is ready to restore. It finishes the next time the Journal starts: on the PC, double-click restart-journal.bat in the Journal folder.`;
+  }
+}
+async function loadBackupStatus() {
+  if (!me || !me.admin) return;
+  try { renderBackup(await api("GET", "/api/backup/status")); } catch (error) { if (error.status === 401) signedOut(); }
+}
+async function uploadBackup(file) {
+  const msg = $("backup-msg");
+  if (!file) return;
+  msg.textContent = `Checking ${file.name}…`;
+  try {
+    const response = await fetch("/api/backup/restore", { method: "POST", headers: { "Content-Type": "application/zip" }, body: file });
+    let data = null;
+    try { data = await response.json(); } catch (error) {}
+    if (response.status === 401) return signedOut();
+    if (!response.ok) throw new Error((data && data.detail) || "The backup could not be read");
+    msg.textContent = `${data.files} files checked. Your current data was saved as ${data.saved}.`;
+    renderBackup(data);
+  } catch (error) {
+    msg.textContent = error.message;
+  } finally { $("backup-file").value = ""; }
+}
+
+function bindExtras() {
+  $("tag-filter").addEventListener("change", (event) => { filters.tag = event.target.value; tagFilterStamp = ""; renderTable(); renderReview(); });
+  $("tags").addEventListener("input", renderTagSuggest);
+  $("tag-suggest").addEventListener("click", (event) => {
+    const button = event.target.closest("[data-add-tag]");
+    if (!button) return;
+    const tags = typedTags();
+    tags.push(button.dataset.addTag);
+    $("tags").value = tags.join(", ");
+    dirty = true;
+    $("save-state").textContent = "Unsaved";
+    renderTagSuggest();
+    $("tags").focus();
+  });
+  $("export-btn").addEventListener("click", (event) => { event.stopPropagation(); openExportMenu($("export-menu").hidden); });
+  $("export-menu").addEventListener("click", (event) => {
+    const item = event.target.closest("[data-export]");
+    if (!item) return;
+    openExportMenu(false);
+    exportTrades(item.dataset.export);
+  });
+  document.addEventListener("click", (event) => { if (!$("export-menu").hidden && !event.target.closest(".export-wrap")) openExportMenu(false); });
+  document.addEventListener("keydown", (event) => { if (event.key === "Escape" && !$("export-menu").hidden) { openExportMenu(false); $("export-btn").focus(); } });
+  $("risk-rows").addEventListener("submit", (event) => { event.preventDefault(); saveRisk(event.target); });
+  document.addEventListener("click", (event) => {
+    if (!event.target.closest("[data-goto-risk]")) return;
+    event.preventDefault();
+    if (location.hash !== "#settings") location.hash = "settings"; else showPage("settings");
+    setTimeout(() => $("settings-risk").scrollIntoView({ behavior: "smooth", block: "start" }), 60);
+  });
+  $("nt-risk").addEventListener("click", () => saveNotifyExtra({ risk: !(notifyPrefs && notifyPrefs.risk !== false) }));
+  $("nt-daily").addEventListener("click", () => saveNotifyExtra({ daily_report: !(notifyPrefs && notifyPrefs.daily_report) }));
+  $("nt-weekly").addEventListener("click", () => saveNotifyExtra({ weekly_report: !(notifyPrefs && notifyPrefs.weekly_report) }));
+  $("nt-news").addEventListener("click", () => saveNotifyExtra({ news_alert: !(notifyPrefs && notifyPrefs.news_alert) }));
+  $("nt-report-time").addEventListener("change", (event) => { if (event.target.value) saveNotifyExtra({ report_time: event.target.value }); });
+  $("nt-news-minutes").addEventListener("change", (event) => saveNotifyExtra({ news_minutes: Number(event.target.value) }));
+  $("nt-news-cur").addEventListener("click", (event) => {
+    const chip = event.target.closest("[data-news-alert-cur]");
+    if (!chip || !notifyPrefs) return;
+    const picked = new Set(notifyPrefs.news_currencies || ["USD"]);
+    const code = chip.dataset.newsAlertCur;
+    if (picked.has(code)) picked.delete(code); else picked.add(code);
+    if (!picked.size) { $("nt-extra-msg").textContent = "Keep at least one currency."; return; }
+    saveNotifyExtra({ news_currencies: [...picked] });
+  });
+  $("backup-section").hidden = !(me && me.admin);
+  $("backup-file").addEventListener("change", (event) => uploadBackup(event.target.files && event.target.files[0]));
+  $("backup-cancel").addEventListener("click", async () => {
+    try { renderBackup(await api("DELETE", "/api/backup/pending")); $("backup-msg").textContent = "Restore cancelled. Nothing was changed."; }
+    catch (error) { $("backup-msg").textContent = error.message; }
+  });
+}
+
+// ---------------------------------------------------------------------------------------------
+// Pull to refresh (touch screens): pull down from the top of the page and let go to reload what the
+// current page shows. Android-style: a round indicator follows your finger, a small buzz when it's
+// far enough, and it spins until the new data is in.
+// ---------------------------------------------------------------------------------------------
+const PTR_ARM = 72; // pixels of pull (after resistance) that trigger a refresh
+const PTR_MAX = 120;
+const PTR_HOLD = 64; // where the indicator waits while refreshing
+let ptr = null; // the gesture in progress
+let ptrBusy = false;
+
+function ptrScrolledAncestor(node) {
+  for (let el = node; el && el !== document.body && el !== document.documentElement; el = el.parentElement) {
+    if (el.scrollTop > 0) {
+      const style = getComputedStyle(el);
+      if (/(auto|scroll)/.test(style.overflowY)) return true;
+    }
+  }
+  return false;
+}
+function ptrBlocked(target) {
+  if (document.documentElement.dataset.auth !== "ok") return true; // PIN or loading screen
+  if ((window.scrollY || document.documentElement.scrollTop) > 0) return true;
+  if (!$("bell-panel").hidden || !$("export-menu").hidden) return true;
+  if (target.closest("#pages, input, textarea, select, .session-track, svg, canvas, [data-no-ptr]")) return true;
+  return ptrScrolledAncestor(target);
+}
+function ptrPaint(distance, armed, spinning) {
+  const box = $("ptr");
+  const shown = distance > 4 || spinning;
+  box.hidden = !shown;
+  if (!shown) return;
+  const progress = Math.min(1, distance / PTR_ARM);
+  box.style.transform = `translate(-50%, ${Math.round(distance - 52)}px)`;
+  box.style.opacity = String(spinning ? 1 : Math.max(0.35, progress));
+  box.dataset.armed = armed ? "1" : "0";
+  box.dataset.spinning = spinning ? "1" : "0";
+  const arc = box.querySelector(".ptr-arc");
+  if (arc && !spinning) arc.style.strokeDashoffset = String(63 - 50 * progress);
+  if (arc && !spinning) box.querySelector("svg").style.transform = `rotate(${Math.round(progress * 270)}deg)`;
+}
+async function refreshEverything() {
+  const name = pageName();
+  const jobs = [refresh(), loadRisk(true)];
+  if (name === "news") jobs.push(loadNews(true));
+  if (name === "portfolio") jobs.push(loadPortfolio().then(() => refreshPortPrices(true)));
+  if (name === "settings") jobs.push(loadNotifySettings(), loadFriday(true), loadBackupStatus(), loadNetwork(), loadTelegram());
+  if (name === "overview") jobs.push(loadFriday(true));
+  dashStamp = "";
+  tableStamp = "";
+  reviewStamp = "";
+  await Promise.allSettled(jobs);
+}
+async function ptrRun() {
+  ptrBusy = true;
+  const box = $("ptr");
+  box.style.transition = "transform .35s var(--m-spring), opacity .2s";
+  ptrPaint(PTR_HOLD, true, true);
+  const began = Date.now();
+  try { await refreshEverything(); } catch (error) {}
+  const wait = 650 - (Date.now() - began);
+  if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+  box.style.transition = "transform .28s var(--m-ease), opacity .28s";
+  box.style.opacity = "0";
+  box.style.transform = "translate(-50%, -60px) scale(.6)";
+  setTimeout(() => { box.hidden = true; box.style.transition = ""; box.dataset.spinning = "0"; ptrBusy = false; }, 300);
+}
+function bindPullToRefresh() {
+  const touch = matchMedia("(pointer: coarse)").matches || "ontouchstart" in window;
+  if (!touch) return;
+  document.documentElement.classList.add("has-ptr");
+  window.addEventListener("touchstart", (event) => {
+    if (ptrBusy || event.touches.length !== 1 || ptrBlocked(event.target)) { ptr = null; return; }
+    ptr = { x: event.touches[0].clientX, y: event.touches[0].clientY, distance: 0, armed: false, pulling: false };
+  }, { passive: true });
+  window.addEventListener("touchmove", (event) => {
+    if (!ptr || ptrBusy) return;
+    const dx = event.touches[0].clientX - ptr.x;
+    const dy = event.touches[0].clientY - ptr.y;
+    if (!ptr.pulling) {
+      if (dy < 8 || Math.abs(dx) > dy || (window.scrollY || 0) > 0) { if (dy < -4 || Math.abs(dx) > 12) ptr = null; return; }
+      ptr.pulling = true;
+      $("ptr").style.transition = "";
+    }
+    if (event.cancelable) event.preventDefault(); // the page itself doesn't move while you pull
+    const distance = Math.min(PTR_MAX, (dy - 8) * 0.5);
+    const armed = distance >= PTR_ARM;
+    if (armed && !ptr.armed && navigator.vibrate) { try { navigator.vibrate(8); } catch (error) {} }
+    ptr.distance = distance;
+    ptr.armed = armed;
+    ptrPaint(distance, armed, false);
+  }, { passive: false });
+  const end = () => {
+    if (!ptr) return;
+    const was = ptr;
+    ptr = null;
+    if (!was.pulling) return;
+    if (was.armed) { ptrRun(); return; }
+    const box = $("ptr");
+    box.style.transition = "transform .25s var(--m-ease), opacity .25s";
+    box.style.opacity = "0";
+    box.style.transform = "translate(-50%, -60px)";
+    setTimeout(() => { if (!ptr && !ptrBusy) { box.hidden = true; box.style.transition = ""; } }, 260);
+  };
+  window.addEventListener("touchend", end, { passive: true });
+  window.addEventListener("touchcancel", end, { passive: true });
+}
+
 async function startJournal() {
   let info;
   try { info = await api("GET", "/api/auth/me"); }
@@ -5022,6 +5512,8 @@ async function startJournal() {
   bindNews();
   bindAccountSettings();
   bindAutolock();
+  bindExtras();
+  bindPullToRefresh();
   syncBotsToggles();
   renderMe();
   loadUsers();
@@ -5031,13 +5523,14 @@ async function startJournal() {
   loadFriday(true);
   renderSessionClocks();
   // Wait for the first data (and the fonts) before showing anything, so the page appears once, complete.
-  const ready = Promise.all([refresh(), document.fonts ? document.fonts.ready.catch(() => {}) : null]);
+  const ready = Promise.all([refresh(), loadRisk(true), document.fonts ? document.fonts.ready.catch(() => {}) : null]);
   await Promise.race([ready, new Promise((resolve) => setTimeout(resolve, 10000))]);
   reveal();
   setInterval(renderSessionClocks, 1000);
   setInterval(refresh, 3000);
   setInterval(renderServerLive, 5000);
   setInterval(renderGreeting, 60000);
+  setInterval(() => { if (!$("page-overview").hidden) loadRisk(false); }, 15000);
   if (deviceNotifyOn() && "serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
 }
 

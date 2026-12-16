@@ -1,0 +1,200 @@
+"""Back up the journal's own data, and restore it (for example on a new PC).
+
+A backup is a zip of what cannot be fetched again from MetaTrader: users and PINs, each user's settings, notes,
+tags and ratings, notifications and their settings (Telegram included), portfolio, watchlist, risk limits,
+Friday close-out, saved account history (archive) and the list of known terminals. Live snapshots, logs, sign-in
+sessions and network status are left out: they rebuild themselves.
+
+Restoring never overwrites anything while the journal runs. The backup is checked, the current data is saved to
+data/backups/before-restore-<time>.zip, and the files wait in data/restore-pending/ until the journal next starts,
+when they are put in place before anything opens them.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import re
+import shutil
+import sqlite3
+import tempfile
+import time
+import zipfile
+from pathlib import Path
+
+FORMAT = 1
+TOP_FILES = (
+    "users.json",
+    "settings.json",
+    "friday.json",
+    "friday-state.json",
+    "links.json",
+    "known-terminals.json",
+    "watchlist.json",
+    "risk.json",
+    "notify-seen.json",
+    "alerts-state.json",
+)
+DATABASE = "journal.sqlite"
+FOLDERS = ("settings", "archive")  # their *.json files
+_IN_FOLDER = re.compile(r"^(?:settings|archive)/[A-Za-z0-9@_-][A-Za-z0-9@._-]{0,119}\.json$")
+MAX_TOTAL = 1024 * 1024 * 1024  # 1 GB unpacked
+PENDING = "restore-pending"
+READY = "READY"
+
+
+def allowed_name(name: str) -> bool:
+    """Only the journal's own files, by name: nothing else can be written by a restore."""
+    return name in TOP_FILES or name == DATABASE or bool(_IN_FOLDER.match(name))
+
+
+class BackupError(ValueError):
+    pass
+
+
+def _files(data: Path) -> list[tuple[str, Path]]:
+    out = [(name, data / name) for name in TOP_FILES if (data / name).is_file()]
+    for folder in FOLDERS:
+        if (data / folder).is_dir():
+            out += [(f"{folder}/{path.name}", path) for path in sorted((data / folder).glob("*.json")) if path.is_file()]
+    return [(name, path) for name, path in out if allowed_name(name)]
+
+
+def make(data: Path) -> bytes:
+    """The zip, built in memory. The database is copied with SQLite's own backup, so it is consistent."""
+    buffer = io.BytesIO()
+    names = []
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        database = data / DATABASE
+        if database.is_file():
+            with tempfile.TemporaryDirectory() as folder:
+                copy = Path(folder) / DATABASE
+                source = sqlite3.connect(database)
+                target = sqlite3.connect(copy)
+                try:
+                    source.backup(target)
+                finally:
+                    target.close()
+                    source.close()
+                archive.write(copy, DATABASE)
+            names.append(DATABASE)
+        for name, path in _files(data):
+            try:
+                archive.writestr(name, path.read_bytes())
+                names.append(name)
+            except OSError:
+                continue  # a file being replaced right now: the next backup has it
+        manifest = {"app": "mt5-journal", "format": FORMAT, "created": time.time(), "files": names}
+        archive.writestr("manifest.json", json.dumps(manifest, indent=1))
+    return buffer.getvalue()
+
+
+def check(blob: bytes) -> tuple[dict, dict[str, bytes]]:
+    """Open and check a backup. Returns its manifest and files, or raises BackupError saying what is wrong."""
+    try:
+        archive = zipfile.ZipFile(io.BytesIO(blob))
+    except zipfile.BadZipFile:
+        raise BackupError("That file is not a Journal backup (not a zip file)") from None
+    with archive:
+        infos = archive.infolist()
+        if sum(info.file_size for info in infos) > MAX_TOTAL:
+            raise BackupError("That backup is too large")
+        try:
+            manifest = json.loads(archive.read("manifest.json"))
+        except (KeyError, ValueError):
+            raise BackupError("That file is not a Journal backup (no manifest)") from None
+        if not isinstance(manifest, dict) or manifest.get("app") != "mt5-journal":
+            raise BackupError("That file is not a Journal backup")
+        if int(manifest.get("format") or 0) > FORMAT:
+            raise BackupError("That backup was made by a newer version of the Journal")
+        files = {}
+        for info in infos:
+            name = info.filename
+            if name == "manifest.json" or info.is_dir():
+                continue
+            if not allowed_name(name):
+                raise BackupError(f"Unexpected file in the backup: {name[:80]}")
+            files[name] = archive.read(info)
+    if "users.json" not in files:
+        raise BackupError("That backup has no users, so nobody could sign in after restoring it")
+    for name, content in files.items():
+        if name.endswith(".json"):
+            try:
+                json.loads(content.decode("utf-8"))
+            except (UnicodeDecodeError, ValueError):
+                raise BackupError(f"{name} in the backup is damaged") from None
+    if DATABASE in files:
+        if not files[DATABASE].startswith(b"SQLite format 3\x00"):
+            raise BackupError("The database in the backup is damaged")
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / DATABASE
+            path.write_bytes(files[DATABASE])
+            connection = sqlite3.connect(path)
+            try:
+                result = connection.execute("PRAGMA integrity_check").fetchone()
+            except sqlite3.DatabaseError:
+                result = None
+            finally:
+                connection.close()
+            if not result or result[0] != "ok":
+                raise BackupError("The database in the backup is damaged")
+    return manifest, files
+
+
+def stage(data: Path, blob: bytes, clock=time.time) -> dict:
+    """Check a backup and get it ready to be restored at the next start. The current data is saved first."""
+    manifest, files = check(blob)
+    saved = data / "backups" / time.strftime("before-restore-%Y%m%d-%H%M%S.zip", time.localtime(clock()))
+    saved.parent.mkdir(parents=True, exist_ok=True)
+    saved.write_bytes(make(data))
+    pending = data / PENDING
+    if pending.exists():
+        shutil.rmtree(pending)
+    for name, content in files.items():
+        target = pending / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(content)
+    (pending / READY).write_text(json.dumps({"created": manifest.get("created"), "files": sorted(files)}), encoding="utf-8")
+    return {"files": len(files), "created": manifest.get("created"), "saved": saved.name}
+
+
+def pending(data: Path) -> dict | None:
+    marker = data / PENDING / READY
+    if not marker.is_file():
+        return None
+    try:
+        return json.loads(marker.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def cancel(data: Path) -> None:
+    if (data / PENDING).exists():
+        shutil.rmtree(data / PENDING)
+
+
+def apply_pending(data: Path) -> list[str]:
+    """At start-up, before anything opens the data: put a staged backup in place."""
+    folder = data / PENDING
+    if not (folder / READY).is_file():
+        return []
+    done = []
+    for path in sorted(folder.rglob("*")):
+        if not path.is_file() or path.name == READY:
+            continue
+        name = path.relative_to(folder).as_posix()
+        if not allowed_name(name):
+            continue
+        target = data / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if name == DATABASE:
+            for extra in ("-wal", "-shm", "-journal"):
+                leftover = data / (DATABASE + extra)
+                if leftover.exists():
+                    leftover.unlink()
+        temp = target.with_name(target.name + ".restoring")
+        shutil.copyfile(path, temp)
+        temp.replace(target)
+        done.append(name)
+    shutil.rmtree(folder)
+    return done

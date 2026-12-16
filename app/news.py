@@ -169,18 +169,26 @@ class NewsFeed:
             self._cache[name] = {"at": entry["at"] if entry else 0, "tried": now, "data": data, "error": message}
             return data, message
 
+    def _calendar(self, force: bool, errors: list[str]) -> list[dict]:
+        calendar: list[dict] = []
+        for week, url in CALENDAR_FEEDS.items():
+            rows, error = self._get(f"calendar-{week}", CALENDAR_TTL if week == "this" else NEXT_WEEK_TTL,
+                                    lambda url=url: parse_calendar(self.fetch(url)), force)
+            calendar += rows
+            if error and week == "this":
+                errors.append(f"Economic calendar: {error}")
+        seen = set()
+        return [r for r in sorted(calendar, key=lambda r: r["time"]) if not (r["id"] in seen or seen.add(r["id"]))]
+
+    def calendar(self) -> list[dict]:
+        """Just the economic calendar (for the news heads-up), from the same cache as the News page."""
+        with self._lock:
+            return self._calendar(False, [])
+
     def news(self, force: bool = False) -> dict:
         with self._lock:
             errors = []
-            calendar: list[dict] = []
-            for week, url in CALENDAR_FEEDS.items():
-                rows, error = self._get(f"calendar-{week}", CALENDAR_TTL if week == "this" else NEXT_WEEK_TTL,
-                                        lambda url=url: parse_calendar(self.fetch(url)), force)
-                calendar += rows
-                if error and week == "this":
-                    errors.append(f"Economic calendar: {error}")
-            seen = set()
-            calendar = [r for r in sorted(calendar, key=lambda r: r["time"]) if not (r["id"] in seen or seen.add(r["id"]))]
+            calendar = self._calendar(force, errors)
             headlines: list[dict] = []
             for url in HEADLINE_FEEDS:
                 source = "FXStreet" if "fxstreet" in url else url.split("/")[2]

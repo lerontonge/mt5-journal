@@ -17,7 +17,8 @@ Nothing leaves your computer except the price lookups for your investments. Pass
 
 ### Trades
 - Every round-trip trade, filterable by date range and status (open or closed), with entry, exit, size, costs and net result.
-- Notes, tags and a 1–5 rating for each trade, saved in `data/journal.sqlite`.
+- Notes, tags and a 1–5 rating for each trade, saved in `data/journal.sqlite`. While tagging, the tags you've used before are offered as chips.
+- **Filter by tag** (or *Untagged*), and **export** the list as shown to **CSV** or **Excel** (.xlsx, with a frozen header and filters).
 
 ### Watchlist
 - Live prices from your terminals for the symbols you trade plus any you add, with change, spread and day range. The refresh rate is adjustable.
@@ -42,6 +43,7 @@ Nothing leaves your computer except the price lookups for your investments. Pass
 - **Costs:** commission and swap as a share of gross profit.
 - **Best and worst trades:** click one to open it in the trade log.
 - A short warning appears when a pattern stands out, such as holding losers much longer than winners.
+- **By tag** and **by rating:** your own tags (breakout, news, mistake…) and star ratings, compared by profit and win rate.
 
 ### Weekend pause for your bots
 - MetaTrader closes on **Friday 4:50 PM New York time** and reopens on **Sunday 6:05 PM New York time**. US daylight saving is handled automatically.
@@ -68,6 +70,22 @@ Nothing leaves your computer except the price lookups for your investments. Pass
 - **Phone push** through the free [ntfy](https://ntfy.sh) app, even when the Journal is closed. Settings gives you a private topic to subscribe to, and a test button.
 - **Telegram** messages from your own bot: create one with @BotFather, paste its token in Settings → Notifications, press Start in the bot, then Connect. The token stays on this PC.
 
+### Risk alerts
+- Set a **daily loss limit** (in the account's currency) and an **open drawdown limit** (% of balance) per account in Settings → Risk Alerts (admins).
+- *Today* = trades closed since midnight on this PC + the open trades' current result. *Open drawdown* = the open trades' loss as a share of the balance.
+- A warning at **80%** of a limit and another when it is **reached**, through the bell, pop-ups, ntfy and Telegram. The daily one comes at most once per level per day; the drawdown one again only after it has recovered below half the limit. Nothing is closed: these are alerts only.
+- A **Risk Today** card on Overview shows each account against its limits with wavy progress bars.
+
+### Reports and news heads-up
+- **Daily report** (Monday–Friday) and **weekly report** (Fridays) at the time you choose: result, trades and win rate, best and worst trade, bots vs manual, open trades and balance.
+- **News heads-up** 5 to 60 minutes before each high-impact release, for the currencies you pick (USD by default).
+- Each kind is switched on or off per user in Settings → Notifications, and goes wherever your notifications go (Telegram included).
+
+### Backup and restore
+- Settings → Backup & Restore (admins): **Download** a .zip of everything MetaTrader can't give back (users and PINs, settings, notes and tags, notifications and Telegram, portfolio, watchlist, risk limits, saved history).
+- **Restore** checks the file first and saves your current data to `data/backups/` before anything changes. The restore finishes the next time the Journal starts: double-click `restart-journal.bat`.
+- On a new PC: install the Journal, start it once, restore the backup, then run `restart-journal.bat`.
+
 ### News
 - A **News** page for what you trade: the US dollar, gold and the US indices.
 - **Economic calendar** for this week and next (Forex Factory), with each release's **impact level** (High / Medium / Low, plus bank holidays), forecast and previous figures, and which of your markets it moves. A banner counts down to the next high-impact US release.
@@ -84,13 +102,15 @@ Nothing leaves your computer except the price lookups for your investments. Pass
 - MetaTrader only accepts these orders while its **Algo Trading** button is on. If the Journal wasn't running at the chosen time, it still runs until 5:00 PM New York.
 
 ### Settings
-- Themes: Dracula, Desk, Nord, Aurora and AMOLED Black, each with dark and light modes (AMOLED Black is dark only).
+- Themes: Dracula, Desk, Nord, Aurora and AMOLED Black, plus four Material You themes (Lavender, Ocean, Forest, Coral), each with dark and light modes (AMOLED Black is dark only).
+- The look follows Android's Material 3 Expressive design: a navigation rail on wide screens and a bottom navigation bar on phones, rounded cards, pill buttons that morph when pressed, and springy motion.
 - Fonts: Manrope, Plus Jakarta Sans, IBM Plex Sans, Space Grotesk, Sora, Inter or the system font. All are bundled, so nothing loads from the internet.
 - Per-group controls for hiding amounts. Percentages stay visible.
 - **Settings follow you across devices:** they are saved on the Journal server per user, so your PC, phone and any other browser share them. The selected account stays per device.
 
 ### Works on phones
 - Layouts for phone screens, an app icon, and *Add to Home Screen* or *Install app* support.
+- **Pull to refresh:** pull down from the top of any page to reload it.
 
 ## Installation
 
@@ -126,7 +146,7 @@ The weekend pause and the saved account copies only work while the Journal is ru
 
 ### Restarting after an update
 
-Double-click `install-weekend-schedule.bat`. It stops the running Journal, starts it again hidden, and runs the first weekend check. Then press **Ctrl + F5** in the browser.
+Double-click `restart-journal.bat` (or `install-weekend-schedule.bat`, which also runs the first weekend check). It stops the running Journal and starts it again hidden. Then press **Ctrl + F5** in the browser.
 
 Or stop it by hand: end the `python.exe` processes in Task Manager, then run `run-hidden.vbs`.
 
@@ -152,11 +172,13 @@ Delete or rename `mt5-weekend.ps1`, then restart the Journal.
 | `data/archive/` | Saved copy of each account and its deal history |
 | `data/settings/` | Each user's display settings, shared by all their devices |
 | `data/watchlist.json` | Watchlist symbols |
+| `data/risk.json`, `data/alerts-state.json` | Risk limits, and which alerts and reports have been sent |
+| `data/backups/` | Your data as it was before each restore |
 | `data/known-terminals.json` | Terminals seen logged in, used for the offline warning |
 | `data/logs/` | Terminal connection logs and the weekend log |
 | `mt5-weekend.ps1` | The weekend pause, run every 10 minutes by the Journal |
 
-`data/` is private and is not committed to git. Back it up to keep your notes and history.
+`data/` is private and is not committed to git. Back it up (Settings → Backup & Restore) to keep your notes and history.
 
 ## Development
 
