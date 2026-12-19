@@ -5383,6 +5383,17 @@ function bindExtras() {
   });
 }
 
+// With the bottom bar only the content area scrolls. Jumping to a section or closing the keyboard can
+// still nudge the page itself, so put it back (but not while the keyboard is up).
+function settlePage() {
+  if (!window.scrollY || !matchMedia("(max-width: 999.98px)").matches) return;
+  const view = window.visualViewport;
+  if (view && (view.scale > 1.01 || window.innerHeight - view.height > 120)) return;
+  window.scrollTo(0, 0);
+}
+window.addEventListener("scroll", settlePage, { passive: true });
+if (window.visualViewport) window.visualViewport.addEventListener("resize", settlePage);
+
 // ---------------------------------------------------------------------------------------------
 // Pull to refresh (touch screens): pull down from the top of the page and let go to reload what the
 // current page shows. Android-style: a round indicator follows your finger, a small buzz when it's
@@ -5394,6 +5405,10 @@ const PTR_HOLD = 64; // where the indicator waits while refreshing
 let ptr = null; // the gesture in progress
 let ptrBusy = false;
 
+// With the bottom bar (narrow screens) the content area scrolls; with the side rail the document does.
+function pageScrollTop() {
+  return Math.max(window.scrollY || 0, document.querySelector(".wrap").scrollTop);
+}
 function ptrScrolledAncestor(node) {
   for (let el = node; el && el !== document.body && el !== document.documentElement; el = el.parentElement) {
     if (el.scrollTop > 0) {
@@ -5405,7 +5420,7 @@ function ptrScrolledAncestor(node) {
 }
 function ptrBlocked(target) {
   if (document.documentElement.dataset.auth !== "ok") return true; // PIN or loading screen
-  if ((window.scrollY || document.documentElement.scrollTop) > 0) return true;
+  if (pageScrollTop() > 0) return true;
   if (!$("bell-panel").hidden || !$("export-menu").hidden) return true;
   if (target.closest("#pages, input, textarea, select, .session-track, svg, canvas, [data-no-ptr]")) return true;
   return ptrScrolledAncestor(target);
@@ -5463,7 +5478,7 @@ function bindPullToRefresh() {
     const dx = event.touches[0].clientX - ptr.x;
     const dy = event.touches[0].clientY - ptr.y;
     if (!ptr.pulling) {
-      if (dy < 8 || Math.abs(dx) > dy || (window.scrollY || 0) > 0) { if (dy < -4 || Math.abs(dx) > 12) ptr = null; return; }
+      if (dy < 8 || Math.abs(dx) > dy || pageScrollTop() > 0) { if (dy < -4 || Math.abs(dx) > 12) ptr = null; return; }
       ptr.pulling = true;
       $("ptr").style.transition = "";
     }

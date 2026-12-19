@@ -1432,7 +1432,7 @@ html[data-theme="amoled"] .mr-sum b.gain { text-shadow: 0 0 14px color-mix(in sr
 }
 
 /* ===== Sign-in (PIN) screen ===== */
-html[data-auth="locked"] .wrap { visibility: hidden; }
+html[data-auth="locked"] .wrap, html[data-auth="locked"] #pages { visibility: hidden; }
 .lock { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; padding: 24px 16px; overflow-y: auto;
   background: radial-gradient(120% 80% at 50% 0%, color-mix(in srgb, var(--brass) 14%, var(--bg)), var(--bg) 70%); }
 .lock.leaving { opacity: 0; transition: opacity .25s ease; }
@@ -1599,7 +1599,8 @@ button.danger-solid { background: var(--loss); border-color: var(--loss); color:
 .boot img { width: 64px; height: 64px; border-radius: 18px; box-shadow: 0 10px 30px rgba(0,0,0,.35); }
 .boot p { margin: 0; }
 html[data-auth="loading"] .boot { display: flex; }
-html[data-auth="loading"] .wrap, html[data-auth="greet"] .wrap { visibility: hidden; }
+html[data-auth="loading"] .wrap, html[data-auth="greet"] .wrap,
+html[data-auth="loading"] #pages, html[data-auth="greet"] #pages { visibility: hidden; }
 .boot-bar { width: 160px; height: 3px; border-radius: 3px; background: color-mix(in srgb, var(--muted) 25%, transparent); overflow: hidden; margin: 6px auto 0; }
 .boot-bar i { display: block; width: 40%; height: 100%; border-radius: 3px; background: var(--brass); animation: bootSlide 1.1s ease-in-out infinite; }
 @keyframes bootSlide { 0% { transform: translateX(-100%); } 100% { transform: translateX(250%); } }
@@ -1715,7 +1716,12 @@ html {
   --m-shadow-2: 0 2px 6px 2px rgba(0, 0, 0, 0.15), 0 1px 2px rgba(0, 0, 0, 0.3);
   --m-shadow-3: 0 4px 8px 3px rgba(0, 0, 0, 0.15), 0 1px 3px rgba(0, 0, 0, 0.3);
   --rail-w: 96px;
-  --navbar-h: 72px;
+  --navbar-h: 68px;
+  /* Room the phone needs for its status bar, rounded corners and home indicator. */
+  --safe-t: env(safe-area-inset-top, 0px);
+  --safe-r: env(safe-area-inset-right, 0px);
+  --safe-b: env(safe-area-inset-bottom, 0px);
+  --safe-l: env(safe-area-inset-left, 0px);
 }
 html[data-mode="light"] { --m-warn: #9a5b00; }
 html[data-theme="amoled"] { --m-sec: color-mix(in srgb, var(--brass) 26%, #000); }
@@ -1724,6 +1730,8 @@ html[data-theme="amoled"] { --m-sec: color-mix(in srgb, var(--brass) 26%, #000);
 [hidden] { display: none !important; }
 
 body { background: var(--bg); }
+/* Keeps scrolled content from showing through behind the phone's clock and battery. */
+body::after { content: ""; position: fixed; z-index: 45; top: 0; left: 0; right: 0; height: var(--safe-t); background: var(--bg); pointer-events: none; }
 
 /* --- Type: emphasized headlines ------------------------------------------------------------------ */
 h1 { font-size: 34px; font-weight: 750; letter-spacing: -0.025em; }
@@ -1798,17 +1806,17 @@ label { text-transform: none; letter-spacing: 0.01em; font-size: 12px; font-weig
     flex-direction: column;
     justify-content: flex-start;
     align-items: stretch;
-    padding: 108px 0 24px;
+    padding: calc(108px + var(--safe-t)) 0 24px;
     border-right: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
   }
   #pages .switch-btn { min-height: 64px; flex: none; }
-  .wrap { margin-left: max(var(--rail-w), calc((100vw - 1240px) / 2)); padding-left: 32px; }
+  .wrap { margin-left: max(var(--rail-w), calc((100vw - 1240px) / 2)); padding-left: 32px; padding-top: calc(32px + var(--safe-t)); }
   body::before {
     /* the app mark at the top of the rail */
     content: "";
     position: fixed;
     z-index: 41;
-    top: 30px;
+    top: calc(30px + var(--safe-t));
     left: calc(var(--rail-w) / 2 - 24px);
     width: 48px;
     height: 48px;
@@ -1821,20 +1829,40 @@ label { text-transform: none; letter-spacing: 0.01em; font-size: 12px; font-weig
     left: 0;
     right: 0;
     bottom: 0;
-    height: calc(var(--navbar-h) + env(safe-area-inset-bottom, 0px));
-    padding: 6px 4px calc(10px + env(safe-area-inset-bottom, 0px));
+    width: auto;
+    --bar-b: max(0px, calc(var(--safe-b) - 6px));
+    height: calc(var(--navbar-h) + var(--bar-b));
+    padding: 0 max(6px, var(--safe-r)) var(--bar-b) max(6px, var(--safe-l));
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(0, 1fr));
     grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+    align-items: stretch;
     gap: 0;
     background: var(--m-c-low);
     box-shadow: 0 -1px 0 color-mix(in srgb, var(--line) 60%, transparent);
   }
   #pages .switch-btn { flex: none; padding: 0; min-width: 0; }
   #pages .nav-ic { width: min(56px, 100%); }
-  #pages .nav-label { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; }
-  .wrap { padding-bottom: calc(var(--navbar-h) + 40px + env(safe-area-inset-bottom, 0px)); }
-  .bell-panel { max-height: min(480px, calc(100vh - 180px)); }
+  #pages .nav-label { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: clamp(8.8px, 2.8vw, 11px); line-height: 16px; letter-spacing: 0; text-align: center; }
+  /* Only the content scrolls, never the document: iPhones can drag a fixed bar along with a scrolling document. */
+  /* In an iPhone Home Screen app, iOS leaves a strip as tall as the clock area unused at the bottom unless
+     the document is at least that much taller. With the extra height, bottom: 0 is the real bottom. */
+  html { height: calc(100% + var(--safe-t)); overflow: hidden; }
+  body { height: 100%; overflow: hidden; }
+  .wrap {
+    position: fixed; /* the same box the bar is placed in, so the two always agree */
+    inset: 0;
+    overflow-x: hidden;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    padding: calc(32px + var(--safe-t)) max(28px, var(--safe-r)) calc(var(--navbar-h) + 40px + var(--safe-b)) max(28px, var(--safe-l));
+  }
+  .bell-panel { max-height: min(480px, calc(100vh - 180px - var(--safe-t) - var(--safe-b))); }
+}
+@media (max-width: 720px) {
+  /* 1.2: iOS fades whatever sits just under the clock, so the title starts a little lower. */
+  .wrap { padding-top: calc(16px + var(--safe-t) * 1.2); padding-left: max(12px, var(--safe-l)); padding-right: max(12px, var(--safe-r)); }
+  .bell-panel { top: calc(70px + var(--safe-t) * 1.2); }
 }
 
 /* --- Header: a top app bar -------------------------------------------------------------------------- */
@@ -2145,6 +2173,8 @@ tr.selected td:last-child { border-top-right-radius: 12px; border-bottom-right-r
 .nt-news-more .chip-set { padding: 6px 0 10px; }
 .settings-row input[type="time"] { min-width: 120px; }
 .file-btn { position: relative; overflow: hidden; }
+/* Buttons in a settings row keep their full width; the text beside them wraps instead. */
+.settings-row > .btn { flex: none; display: inline-flex; align-items: center; justify-content: center; white-space: nowrap; font-size: 14px; }
 .file-btn input[type="file"] { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; height: 100%; }
 .backup-pending { margin-top: 12px; padding: 14px 16px; border-radius: var(--m-r-l); background: var(--m-sec); color: var(--m-on-sec); }
 .backup-pending p { margin: 0 0 8px; }
@@ -2207,10 +2237,10 @@ html[data-theme="amoled"] #pages .switch-btn.on .nav-ic::before { box-shadow: 0 
 /* Cards inside a card step up one tone so each one reads as its own group */
 .insights-page .insight-card { background: color-mix(in srgb, var(--paper-2) 55%, var(--paper)); }
 /* Pull to refresh (touch screens) */
-html.has-ptr, html.has-ptr body { overscroll-behavior-y: contain; }
+html.has-ptr, html.has-ptr body, html.has-ptr .wrap { overscroll-behavior-y: contain; }
 .ptr {
   position: fixed;
-  top: env(safe-area-inset-top, 0px);
+  top: var(--safe-t);
   left: 50%;
   z-index: 90;
   width: 44px;

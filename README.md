@@ -6,7 +6,7 @@ Nothing leaves your computer except the price lookups for your investments. Pass
 
 ## Features
 
-### Overview
+### Dashboard
 - Account cards for balance, equity, floating P/L and closed profit, with a switch for All accounts or a single account number.
 - **Server status** pill: online, slow or offline, the Journal's uptime, and how many terminals are live.
 - Month **calendar** of daily closed profit, with today outlined. Click a day to list its trades.
@@ -74,7 +74,7 @@ Nothing leaves your computer except the price lookups for your investments. Pass
 - Set a **daily loss limit** (in the account's currency) and an **open drawdown limit** (% of balance) per account in Settings → Risk Alerts (admins).
 - *Today* = trades closed since midnight on this PC + the open trades' current result. *Open drawdown* = the open trades' loss as a share of the balance.
 - A warning at **80%** of a limit and another when it is **reached**, through the bell, pop-ups, ntfy and Telegram. The daily one comes at most once per level per day; the drawdown one again only after it has recovered below half the limit. Nothing is closed: these are alerts only.
-- A **Risk Today** card on Overview shows each account against its limits with wavy progress bars.
+- A **Risk Today** card on Dashboard shows each account against its limits with wavy progress bars.
 
 ### Reports and news heads-up
 - **Daily report** (Monday–Friday) and **weekly report** (Fridays) at the time you choose: result, trades and win rate, best and worst trade, bots vs manual, open trades and balance.
@@ -97,7 +97,7 @@ Nothing leaves your computer except the price lookups for your investments. Pass
 - Off until you switch it on (Settings → Friday Close-out, admins only). Every Friday at the time you pick (default 4:40 PM New York, ten minutes before the weekend pause closes MetaTrader), for every account:
   1. every **pending order is deleted**;
   2. every open trade **in profit** (profit + swap) is **closed**;
-  3. trades **in a loss stay open** and appear on Overview with **Close** / **Keep open** buttons; nothing is closed at a loss without your OK.
+  3. trades **in a loss stay open** and appear on Dashboard with **Close** / **Keep open** buttons; nothing is closed at a loss without your OK.
 - You get a notification (bell, Telegram or ntfy) with what was done. Each run and each decision is logged in `data/logs/friday.log`.
 - MetaTrader only accepts these orders while its **Algo Trading** button is on. If the Journal wasn't running at the chosen time, it still runs until 5:00 PM New York.
 

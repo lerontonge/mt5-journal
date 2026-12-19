@@ -372,7 +372,7 @@ def render(row: dict, user: dict) -> dict:
         waiting = int(data.get("pending") or 0)
         lines = []
         if waiting:
-            lines.append(f"{waiting} losing trade{'s' if waiting != 1 else ''} need{'s' if waiting == 1 else ''} your OK in the Journal (Overview)")
+            lines.append(f"{waiting} losing trade{'s' if waiting != 1 else ''} need{'s' if waiting == 1 else ''} your OK in the Journal (Dashboard)")
         else:
             lines.append("No losing trades left open")
         if report.get("errors"):
