@@ -3570,7 +3570,7 @@ function portRow(item) {
   return `<div class="port-row" role="listitem" data-symbol="${esc(item.symbol)}" data-editing="${editing ? "1" : "0"}">
     <div class="p-sym"><b>${esc(item.symbol)}</b>${item.name ? `<span class="p-name">${esc(item.name)}</span>` : ""}<span class="p-tags">${tags}</span></div>
     <div class="p-qty" data-label="Quantity">${esc(portQty(item.quantity))}</div>
-    <div class="p-avg" data-label="Avg cost">${esc(portPrivateUnit(item.avg_cost, cur))}</div>
+    <div class="p-avg" data-label="Avg cost">${esc(portUnit(item.avg_cost, cur))}</div>
     <div class="p-price" data-label="Price">${priceCell}</div>
     <div class="p-value" data-label="Value"><b>${esc(portMoney(item.value, cur))}</b><small>${esc(shownCurrency(cur))}</small></div>
     <div class="p-pl" data-label="Profit / loss"><b class="${tone(item.unrealized)}">${esc(portSigned(item.unrealized, cur))}</b><small class="${tone(item.unrealized)}">${esc(item.unrealized_pct == null ? "—" : signedPct(item.unrealized_pct))}</small></div>
