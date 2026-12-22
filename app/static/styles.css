@@ -2263,3 +2263,165 @@ html.has-ptr, html.has-ptr body, html.has-ptr .wrap { overscroll-behavior-y: con
 .ptr-shape { display: none; width: 22px; height: 22px; border-radius: 50%; background: var(--m-primary); }
 .ptr[data-spinning="1"] svg { display: none; }
 .ptr[data-spinning="1"] .ptr-shape { display: block; animation: m3Morph 1.2s var(--m-ease) infinite; }
+
+/* =================================================================================================
+   Effects and the dashboard's hero layout. html[data-fx] is full, calm or off (Settings > Appearance).
+   Script-driven parts (ripples, particles, reveals, tilt) are in app.js under "Effects".
+   ================================================================================================= */
+@property --lit { syntax: "<number>"; inherits: false; initial-value: 0; }
+
+/* --- Background: two soft lights that drift as you scroll and lean towards the pointer --------------- */
+.ambient { position: fixed; inset: -80px; z-index: -1; pointer-events: none; overflow: hidden; }
+.ambient::before, .ambient::after { content: ""; position: absolute; width: 900px; height: 900px; border-radius: 50%; transition: transform 0.9s cubic-bezier(0.2, 0.8, 0.2, 1); }
+.ambient::before { top: -420px; left: -160px; background: radial-gradient(closest-side, color-mix(in srgb, var(--brass) 20%, transparent), transparent); transform: translate(var(--cx, 0), calc(var(--cy, 0px) + var(--sy, 0px))); }
+.ambient::after { right: -340px; bottom: -420px; background: radial-gradient(closest-side, color-mix(in srgb, var(--mood, var(--growth)) 15%, transparent), transparent); transform: translate(calc(var(--cx, 0px) * -1), calc(var(--cy, 0px) * -1 - var(--sy, 0px))); }
+/* On phones the light stays below the clock area, whose solid strip would otherwise cut it off. */
+@media (max-width: 999.98px) {
+  .ambient::before { top: 170px; left: -420px; width: 760px; height: 760px; opacity: 0.8; transform: translateY(calc(var(--sy, 0px) * -1)); }
+  .ambient::after { opacity: 0.8; }
+}
+html[data-mood="up"] { --mood: var(--gain); }
+html[data-mood="down"] { --mood: var(--loss); }
+html[data-theme="amoled"] .ambient { display: none; } /* pure black stays pure black */
+html:not([data-fx="full"]) .ambient::before, html:not([data-fx="full"]) .ambient::after { transform: none; transition: none; }
+
+/* --- Dashboard totals: Equity leads with its last 30 days behind it ----------------------------------- */
+#metrics { grid-template-columns: 2fr 1fr 1fr; grid-auto-flow: dense; gap: 12px; }
+#metrics .metric:last-child:nth-child(odd) { grid-column: auto; }
+#metrics .metric { position: relative; overflow: hidden; }
+#metrics .hero { grid-column: 1; grid-row: span 2; min-height: 212px; padding: 22px 24px; display: flex; flex-direction: column; align-items: flex-start; }
+#metrics .hero > :not(svg) { position: relative; z-index: 1; }
+#metrics .hero strong { font-size: clamp(34px, 4.4vw, 54px); line-height: 1.1; letter-spacing: -0.035em; }
+.hero-month { margin: 8px 0 0; color: var(--muted); font-size: 13px; font-weight: 600; }
+.hero-spark { position: absolute; left: 0; right: 0; bottom: 0; width: 100%; height: 52%; }
+.hero-spark path { fill: none; stroke: var(--gain); stroke-width: 2.5; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.hero-spark .area { stroke: none; fill: var(--gain); opacity: 0.14; }
+.hero-spark[data-dir="down"] .line { stroke: var(--loss); }
+.hero-spark[data-dir="down"] .area { fill: var(--loss); }
+@media (max-width: 980px) {
+  #metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #metrics .hero { grid-column: 1 / -1; grid-row: auto; min-height: 188px; padding: 18px 18px 20px; }
+}
+@media (max-width: 720px) { #metrics { gap: 8px; } }
+
+/* --- Navigation: one marker that stretches from tab to tab, and how far down the page you are ---------- */
+.nav-blob, .nav-progress { position: absolute; top: 0; left: 0; pointer-events: none; }
+.nav-blob { border-radius: 999px; background: var(--m-sec); opacity: 0; transition: opacity 0.2s; }
+html[data-fx] #pages .switch-btn.on .nav-ic::before { opacity: 0; box-shadow: none; }
+html[data-theme="amoled"] .nav-blob { box-shadow: 0 0 14px color-mix(in srgb, var(--brass) 55%, transparent); }
+.nav-progress { right: 0; height: 2px; background: var(--brass); transform: scaleX(var(--done, 0)); transform-origin: 0 50%; }
+@media (min-width: 1000px) { .nav-progress { left: auto; right: -1px; bottom: 0; width: 2px; height: auto; transform: scaleY(var(--done, 0)); transform-origin: 50% 0; } }
+html[data-fx="off"] .nav-progress { display: none; }
+html[data-fx="full"] #pages .nav-ic svg { transform: scale(var(--swell, 1)); }
+html[data-fx="full"] #pages .switch-btn.on .nav-ic svg { animation: fxTab 0.5s var(--m-spring); }
+@keyframes fxTab { 0% { translate: 0 0; } 40% { translate: 0 -5px; rotate: -8deg; } 100% { translate: 0 0; } }
+#pages .switch-btn { user-select: none; -webkit-user-select: none; }
+
+/* Pages slide in from the side you're heading to */
+@keyframes fxPageIn { from { opacity: 0; transform: translateX(var(--enter-x, 0)); } to { opacity: 1; transform: none; } }
+html[data-fx="full"] :is(#page-overview, #page-log, #page-news, #page-insights, #page-watchlist, #page-portfolio, #page-settings):not([hidden]) { animation: fxPageIn 0.38s cubic-bezier(0.2, 0.9, 0.3, 1) both; }
+html[data-fx="off"] :is(#page-overview, #page-log, #page-news, #page-insights, #page-watchlist, #page-portfolio, #page-settings) { animation: none !important; }
+.fx-wait { opacity: 0; }
+
+/* --- Clicks, particles, notes ------------------------------------------------------------------------- */
+.fx-ripple { position: fixed; z-index: 120; overflow: hidden; pointer-events: none; }
+.fx-ripple i { position: absolute; border-radius: 50%; background: currentColor; animation: fxRipple 0.6s cubic-bezier(0.2, 0.7, 0.3, 1) both; }
+@keyframes fxRipple { from { transform: scale(0); opacity: 0.26; } to { transform: scale(1); opacity: 0; } }
+.fx-canvas { position: fixed; inset: 0; z-index: 130; width: 100%; height: 100%; pointer-events: none; }
+.toasts { position: fixed; z-index: 110; right: 24px; bottom: 24px; display: flex; flex-direction: column; gap: 8px; align-items: flex-end; pointer-events: none; }
+.toast { display: flex; align-items: center; gap: 14px; min-height: 48px; padding: 12px 20px; border-radius: 999px; background: var(--m-c-high); color: var(--ink); font-size: 14px; font-weight: 650; box-shadow: var(--m-shadow-3), inset 0 0 0 1px color-mix(in srgb, var(--tone, var(--line)) 55%, transparent); pointer-events: auto; animation: fxToast 0.5s var(--m-spring) both; }
+.toast:hover { filter: none; }
+.toast[data-tone="gain"] { --tone: var(--gain); }
+.toast[data-tone="loss"] { --tone: var(--loss); }
+.toast b { font-size: 16px; }
+.toast.out { opacity: 0; translate: 0 12px; transition: opacity 0.28s, translate 0.28s; }
+@keyframes fxToast { from { opacity: 0; transform: translateY(30px) scale(0.85); } to { opacity: 1; transform: none; } }
+@media (max-width: 999.98px) { .toasts { left: 12px; right: 12px; bottom: calc(var(--navbar-h) + var(--safe-b) + 12px); align-items: center; } }
+
+/* The heading's letters, and the name in the greeting */
+.ltr { display: inline-block; transition: translate 0.35s var(--m-spring), color 0.35s; }
+.greet-splash .ltr { animation: greetUp 0.6s calc(0.12s + var(--n) * 0.05s) var(--m-spring) both; }
+html[data-fx="off"] .greet-splash .ltr { animation: none; }
+
+/* Our own ripple replaces the browser's square tap flash */
+html:not([data-fx="off"]) :is(button, a, tr, .watch-row) { -webkit-tap-highlight-color: transparent; }
+
+/* Calendar figures lean towards the text colour, so they stay readable on the strongest days */
+html:not([data-theme="amoled"]) button.day .p.gain { color: color-mix(in srgb, var(--gain) 25%, var(--ink)); }
+html:not([data-theme="amoled"]) button.day .p.loss { color: color-mix(in srgb, var(--loss) 25%, var(--ink)); }
+
+/* Rating stars */
+.stars button { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border-radius: 50%; background: transparent; color: var(--muted); }
+.stars button svg { width: 26px; height: 26px; transition: transform 0.35s var(--m-spring); }
+.stars button.on { background: transparent; color: var(--brass); }
+.stars button.on svg { fill: currentColor; }
+
+/* Theme picker */
+.settings-row.theme-row { flex-direction: column; align-items: stretch; gap: 12px; }
+.theme-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 10px; }
+.theme-tile { display: flex; flex-direction: column; gap: 8px; padding: 8px 8px 10px; border-radius: 18px; background: var(--m-c-high); color: var(--ink); font-size: 12px; font-weight: 650; text-align: center; }
+.theme-tile:hover { filter: none; }
+.theme-tile[aria-pressed="true"] { box-shadow: inset 0 0 0 2px var(--brass); }
+.theme-art { display: flex; align-items: flex-end; gap: 5px; height: 58px; padding: 10px; border-radius: 12px; background: linear-gradient(var(--tpaper), var(--tpaper)) 0 100% / 100% 62% no-repeat var(--tbg); }
+.theme-art i { flex: 1; border-radius: 4px; height: 40%; background: var(--tgain); transition: height 0.4s var(--m-spring); }
+.theme-art i:nth-child(2) { height: 72%; background: var(--tbrass); }
+.theme-art i:nth-child(3) { height: 30%; background: var(--tloss); }
+.theme-art i:nth-child(4) { height: 90%; background: var(--tink); }
+
+/* The colour change is drawn by the script: the new page grows as a circle over the old one */
+.fx-spread::view-transition-old(root), .fx-spread::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
+
+/* --- Hover, with a mouse ---------------------------------------------------------------------------------- */
+@media (hover: hover) and (pointer: fine) {
+  /* light under the pointer */
+  html[data-fx="full"] :is(.session-panel, .risk-card, .dashboard, .review, .book, .watch-panel, .port-panel, .news-page, .settings-page, .metric, .insight-card) {
+    background-image: radial-gradient(420px circle at var(--mx, 50%) var(--my, 50%), color-mix(in srgb, var(--brass) calc(var(--lit) * 13%), transparent), transparent 75%);
+    transition: --lit 0.35s, transform 0.25s cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 0.25s;
+  }
+  html[data-fx="full"] :is(.session-panel, .risk-card, .dashboard, .review, .book, .watch-panel, .port-panel, .news-page, .settings-page, .metric, .insight-card):hover { --lit: 1; }
+  html[data-fx="full"] :is(.metric, .theme-tile):hover { transform: perspective(800px) rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg)) translateY(-3px); box-shadow: 0 14px 30px rgba(0, 0, 0, 0.22), inset 0 0 0 1px color-mix(in srgb, var(--brass) 45%, transparent); }
+  html[data-fx="full"] .theme-tile { transition: transform 0.2s cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 0.2s; }
+
+  html:not([data-fx="off"]) button.day { transition: transform 0.28s var(--m-spring); }
+  html:not([data-fx="off"]) button.day:not(:disabled):hover { transform: translateY(-3px) scale(1.05); position: relative; z-index: 2; }
+  html:not([data-fx="off"]) tr[data-key] td { transition: translate 0.25s var(--m-spring); }
+  html:not([data-fx="off"]) tr[data-key]:hover td { translate: 4px 0; }
+  html:not([data-fx="off"]) .watch-row { transition: background 0.15s, translate 0.28s var(--m-spring); }
+  html:not([data-fx="off"]) .watch-row:hover { translate: 5px 0; }
+  html:not([data-fx="off"]) :is(.cal-row, .head-list > li) { transition: translate 0.28s var(--m-spring); }
+  html:not([data-fx="off"]) :is(.cal-row, .head-list > li):hover { translate: 5px 0; }
+
+  /* the bar you point at stands out from the rest */
+  .chart .bar, .insight-bar-row, .hbar { transition: opacity 0.2s; }
+  .chart:has(.bar:hover) .bar:not(:hover) { opacity: 0.35; }
+  .insight-bars:hover .insight-bar-row:not(:hover) { opacity: 0.45; }
+
+  html:not([data-fx="off"]) .bell:hover svg { animation: fxSwing 0.7s ease-in-out; }
+  html:not([data-fx="off"]) #settings-link svg { transition: rotate 0.6s var(--m-spring); }
+  html:not([data-fx="off"]) #settings-link:hover svg { rotate: 90deg; }
+  html:not([data-fx="off"]) .eye-btn:hover svg { animation: fxBlink 0.4s ease-in-out; }
+  html:not([data-fx="off"]) :is(.w-star, .stars button):hover svg { transform: rotate(18deg) scale(1.2); }
+  .w-star svg { transition: transform 0.35s var(--m-spring); }
+  .stars:hover button:not(:hover ~ button) { color: var(--brass); }
+  .theme-tile:hover .theme-art i:nth-child(odd) { height: 85%; }
+  .theme-tile:hover .theme-art i:nth-child(even) { height: 45%; }
+  html:not([data-fx="off"]) h1 .ltr:hover { translate: 0 -8px; color: var(--brass); }
+  html:not([data-fx="off"]) h1 .ltr:has(+ .ltr:hover), html:not([data-fx="off"]) h1 .ltr:hover + .ltr { translate: 0 -4px; }
+
+  html[data-fx="full"] :is(.btn.filled, button[type="submit"]:not(.go), .port-open):not(:disabled):hover {
+    background-image: linear-gradient(110deg, transparent 38%, rgba(255, 255, 255, 0.4) 50%, transparent 62%);
+    background-size: 260% 100%; background-repeat: no-repeat; animation: fxSheen 0.8s ease-out both;
+  }
+}
+@keyframes fxSheen { from { background-position: 130% 0; } to { background-position: -60% 0; } }
+@keyframes fxSwing { 0%, 100% { rotate: 0deg; } 25% { rotate: 14deg; } 55% { rotate: -11deg; } 80% { rotate: 5deg; } }
+@keyframes fxBlink { 50% { scale: 1 0.15; } }
+
+/* A finger pressing a card */
+@media (hover: none) {
+  html:not([data-fx="off"]) .metric { transition: scale 0.25s var(--m-spring); }
+  html:not([data-fx="off"]) .metric:active { scale: 0.97; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .toast, .greet-splash .ltr, #pages .nav-ic svg { animation: none !important; }
+}

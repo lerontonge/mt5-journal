@@ -81,6 +81,7 @@
           'journal-news-currencies',
           'journal-news-focus',
           'journal-news-tab',
+          'journal-effects',
         ];
         var synced = {};
         SYNC.forEach(function (key) {
@@ -233,6 +234,13 @@
         document.documentElement.dataset.theme = theme;
         document.documentElement.dataset.mode =
           theme === 'amoled' ? 'dark' : mode;
+        // Effects: full, calm or off. Until one is chosen, a device that asks for less motion gets none.
+        var fx = matchMedia('(prefers-reduced-motion: reduce)').matches ? 'off' : 'full';
+        try {
+          var savedFx = localStorage.getItem('journal-effects');
+          if (/^(full|calm|off)$/.test(savedFx)) fx = savedFx;
+        } catch (error) {}
+        document.documentElement.dataset.fx = fx;
         var font = 'manrope';
         try {
           var savedFont = localStorage.getItem('journal-font');
@@ -254,10 +262,15 @@
     </script>
     <link
       rel="stylesheet"
-      href="/styles.css?v=57"
+      href="/styles.css?v=58"
     />
   </head>
   <body>
+    <div
+      id="ambient"
+      class="ambient"
+      aria-hidden="true"
+    ></div>
     <div
       id="ptr"
       class="ptr"
@@ -294,6 +307,16 @@
       class="switch pages"
       aria-label="Pages"
     >
+      <i
+        id="nav-blob"
+        class="nav-blob"
+        aria-hidden="true"
+      ></i>
+      <i
+        id="nav-progress"
+        class="nav-progress"
+        aria-hidden="true"
+      ></i>
       <a
         class="switch-btn on"
         href="#overview"
@@ -541,15 +564,15 @@
           hidden
         ></section>
         <section
+          id="metrics"
+          class="metrics"
+          aria-label="Account totals"
+        ></section>
+        <section
           id="risk-card"
           class="risk-card"
           aria-label="Risk today"
           hidden
-        ></section>
-        <section
-          id="metrics"
-          class="metrics"
-          aria-label="Account totals"
         ></section>
         <div
           id="session-date"
@@ -2533,21 +2556,49 @@
             <h2>Appearance</h2>
             <p class="sub">Theme, display mode and font.</p>
           </div>
+          <div class="settings-row theme-row">
+            <span id="theme-label">Theme</span>
+            <div
+              id="theme-grid"
+              class="theme-grid"
+              role="group"
+              aria-labelledby="theme-label"
+            ></div>
+          </div>
           <div class="settings-row">
-            <label for="theme-select">Theme</label>
-            <select id="theme-select">
-              <option value="dracula">Dracula</option>
-              <option value="desk">Desk</option>
-              <option value="nord">Nord</option>
-              <option value="aurora">Aurora</option>
-              <option value="amoled">AMOLED Black</option>
-              <optgroup label="Material You">
-                <option value="material">Material Lavender</option>
-                <option value="ocean">Material Ocean</option>
-                <option value="forest">Material Forest</option>
-                <option value="coral">Material Coral</option>
-              </optgroup>
-            </select>
+            <span
+              >Effects<small id="fx-note"
+                >Glows, ripples, confetti and scroll animations</small
+              ></span
+            >
+            <div
+              id="fx-switch"
+              class="switch"
+              role="group"
+              aria-label="Effects"
+            >
+              <button
+                type="button"
+                class="switch-btn"
+                data-fx-level="full"
+              >
+                Full
+              </button>
+              <button
+                type="button"
+                class="switch-btn"
+                data-fx-level="calm"
+              >
+                Calm
+              </button>
+              <button
+                type="button"
+                class="switch-btn"
+                data-fx-level="off"
+              >
+                Off
+              </button>
+            </div>
           </div>
           <div class="settings-row">
             <label for="font-select">Font</label>
@@ -2744,6 +2795,11 @@
         </section>
       </div>
     </div>
-    <script src="/app.js?v=65"></script>
+    <div
+      id="toasts"
+      class="toasts"
+      role="status"
+    ></div>
+    <script src="/app.js?v=66"></script>
   </body>
 </html>

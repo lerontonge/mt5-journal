@@ -7,7 +7,7 @@ Nothing leaves your computer except the price lookups for your investments. Pass
 ## Features
 
 ### Dashboard
-- Account cards for balance, equity, floating P/L and closed profit, with a switch for All accounts or a single account number.
+- Equity up front with its last 30 days, and cards for balance, floating P/L, closed profit and open trades, with a switch for All accounts or a single account number.
 - **Server status** pill: online, slow or offline, the Journal's uptime, and how many terminals are live.
 - Month **calendar** of daily closed profit, with today outlined. Click a day to list its trades.
 - Daily profit bars, a cumulative profit line, and results by symbol.
@@ -105,6 +105,7 @@ Nothing leaves your computer except the price lookups for your investments. Pass
 - Themes: Dracula, Desk, Nord, Aurora and AMOLED Black, plus four Material You themes (Lavender, Ocean, Forest, Coral), each with dark and light modes (AMOLED Black is dark only).
 - The look follows Android's Material 3 Expressive design: a navigation rail on wide screens and a bottom navigation bar on phones, rounded cards, pill buttons that morph when pressed, and springy motion.
 - Fonts: Manrope, Plus Jakarta Sans, IBM Plex Sans, Space Grotesk, Sora, Inter or the system font. All are bundled, so nothing loads from the internet.
+- **Effects:** Full, Calm or Off. Full adds hover light and tilt, tap ripples, scroll animations, and confetti when a trade closes in profit while the Journal is open. Devices set to reduce motion start with effects off.
 - Per-group controls for hiding amounts. Percentages stay visible.
 - **Settings follow you across devices:** they are saved on the Journal server per user, so your PC, phone and any other browser share them. The selected account stays per device.
 
