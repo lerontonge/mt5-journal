@@ -487,7 +487,7 @@ function paintMetrics(tiles) {
   if (box.dataset.stamp !== stamp) {
     box.dataset.stamp = stamp;
     box.innerHTML = tiles.map((tile) => `<article class="metric${tile.hero ? " hero" : ""}" data-tile="${esc(tile.id)}"><span>${esc(tile.label)}</span><strong></strong><em></em>${tile.hero
-      ? `<div class="mr-unit hero-unit" role="group" aria-label="Show the 30-day graph as" hidden><button type="button" data-equity-unit="money" aria-label="Money">$</button><button type="button" data-equity-unit="pct" aria-label="Percent">%</button></div><p class="hero-month" hidden><b></b> last 30 days</p><svg class="hero-spark" viewBox="0 0 300 80" preserveAspectRatio="none" aria-hidden="true" hidden><path class="area"/><path class="line" pathLength="1"/></svg>` : ""}</article>`).join("");
+      ? `<div class="mr-unit hero-unit" role="group" aria-label="Show the 30-day graph as" hidden><button type="button" class="seg" data-equity-unit="money" aria-label="Money">$</button><button type="button" class="seg" data-equity-unit="pct" aria-label="Percent">%</button></div><p class="hero-month" hidden><b></b> last 30 days</p><svg class="hero-spark" viewBox="0 0 300 80" preserveAspectRatio="none" aria-hidden="true" hidden><path class="area"/><path class="line" pathLength="1"/></svg>` : ""}</article>`).join("");
   }
   tiles.forEach((tile, index) => {
     const el = box.children[index];
@@ -1636,6 +1636,18 @@ const NO_SATURDAYS_FROM = "2026-12-05";
 function saturdayOff(day) {
   return day.count === 0 && day.key >= NO_SATURDAYS_FROM && new Date(`${day.key}T12:00:00`).getDay() === 6;
 }
+// Day squares are narrow, so long figures lose decimals instead of being cut off; pointing at the day shows all of it.
+function dayLong(shown, value, pct) { return shown.length <= 7 ? shown : dayShort(value, pct); }
+// On a phone they shorten sooner.
+function dayShort(value, pct) {
+  const sign = value < 0 ? "−" : pct ? "+" : "";
+  if (pct) return Math.abs(value) < 9.995 ? mrPct(value) : `${sign}${Math.abs(value).toFixed(Math.abs(value) < 99.95 ? 1 : 0)}%`;
+  if (isHidden("calendar")) return MASK;
+  const size = Math.abs(value) * xcdRate();
+  if (size < 99.995) return money(value);
+  if (size < 9999.5) return sign + Math.round(size).toLocaleString();
+  return size < 999500 ? `${sign}${(size / 1000).toFixed(size < 99950 ? 1 : 0)}k` : `${sign}${(size / 1e6).toFixed(1)}M`;
+}
 function calendarHtml(days, returns = new Map()) {
   const headers = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
     .map((name) => `<div class="dow">${name}</div>`)
@@ -1659,10 +1671,10 @@ function calendarHtml(days, returns = new Map()) {
       const classes = ["day", traded && !flat ? tone(value) : "", saturdayOff(day) ? "off" : "", day.key === today ? "today" : "", day.key === filters.day ? "selected" : ""].filter(Boolean).join(" ");
       const shown = pct ? mrPct(value) : amount("calendar", day.net);
       const profit = traded
-        ? `<span class="p ${flat ? "" : tone(value)}">${esc(shown)}</span>`
+        ? `<span class="p ${flat ? "" : tone(value)}"><span class="full">${esc(dayLong(shown, value, pct))}</span><span class="short">${esc(dayShort(value, pct))}</span></span>`
         : "";
       const spoken = traded ? `${day.key} ${pct ? shown : isHidden("calendar") ? "amount hidden" : money(day.net)}` : saturdayOff(day) ? `${day.key} no trading` : day.key;
-      html += `<button type="button" class="${classes}" data-day="${day.key}" style="--a:${alpha}" aria-label="${esc(spoken)}" ${traded ? "" : "disabled"}><span class="d">${day.day}</span>${profit}</button>`;
+      html += `<button type="button" class="${classes}" data-day="${day.key}" title="${esc(traded ? shown : "")}" style="--a:${alpha}" aria-label="${esc(spoken)}" ${traded ? "" : "disabled"}><span class="d">${day.day}</span>${profit}</button>`;
     }
     const inWeek = week.filter(Boolean).map((day) => returns.get(day.key)).filter(Boolean);
     const total = mrTotal(inWeek);
