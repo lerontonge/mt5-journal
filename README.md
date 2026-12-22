@@ -7,7 +7,7 @@ Nothing leaves your computer except the price lookups for your investments. Pass
 ## Features
 
 ### Dashboard
-- Equity up front with its last 30 days, and cards for balance, floating P/L, closed profit and open trades, with a switch for All accounts or a single account number.
+- Equity up front with its last 30 days as money or a percentage (deposits and withdrawals excluded), and cards for balance, floating P/L, closed profit and open trades, with a switch for All accounts or a single account number.
 - **Server status** pill: online, slow or offline, the Journal's uptime, and how many terminals are live.
 - Month **calendar** of daily closed profit, with today outlined. Click a day to list its trades.
 - Daily profit bars, a cumulative profit line, and results by symbol.

@@ -435,14 +435,45 @@ function renderMetrics() {
   setMood(closedToday);
 }
 
-// The running result of the last 30 days (closed trades), for the line behind Equity.
+// The running result of the last 30 days (closed trades), for the line behind Equity. The percentage works like the
+// calendar's: each day's result against that day's starting balance (plus deposits), compounded, so deposits and
+// withdrawals never count as growth.
+let equityUnit = localStorage.getItem("journal-equity-unit") === "pct" ? "pct" : "money";
 function monthCurve(currency) {
   const from = Date.now() / 1000 - 30 * 86400;
+  const accounts = scopedAccounts().filter((account) => (account.currency || "USD") === currency);
   const trades = accountTrades(true)
     .filter((trade) => trade.status === "closed" && trade.close_time >= from && (trade.currency || "USD") === currency)
-    .sort((a, b) => a.close_time - b.close_time);
-  let total = 0;
-  return { currency, points: [0, ...trades.map((trade) => (total += Number(trade.net) || 0))], total };
+    .map((trade) => ({ time: trade.close_time, net: Number(trade.net) || 0 }));
+  const flows = accounts.flatMap((account) => account.cashflows || []).filter((flow) => flow.time >= from)
+    .map((flow) => ({ time: flow.time, flow: Number(flow.amount) || 0, interest: isInterest(flow) }));
+  const added = new Map(); // deposits per day
+  for (const { time, flow, interest } of flows) if (flow > 0 && !interest) added.set(dayKey(time), (added.get(dayKey(time)) || 0) + flow);
+  let balance = accounts.reduce((sum, account) => sum + Number(account.balance || 0), 0)
+    - trades.reduce((sum, trade) => sum + trade.net, 0) - flows.reduce((sum, item) => sum + item.flow, 0);
+  let total = 0, growth = 1, today = "", base = 0, dayNet = 0, before = 1;
+  const points = [0], percents = [0];
+  for (const event of [...trades, ...flows].sort((a, b) => a.time - b.time || (a.flow === undefined ? 1 : -1))) {
+    const key = dayKey(event.time);
+    if (key !== today) { today = key; base = balance + (added.get(key) || 0); dayNet = 0; before = growth; }
+    if (event.flow !== undefined) { balance += event.flow; continue; }
+    balance += event.net;
+    total += event.net;
+    dayNet += event.net;
+    growth = before * (1 + (base > 0.5 ? dayNet / base : 0));
+    points.push(total);
+    percents.push((growth - 1) * 100);
+  }
+  return { currency, points, percents, total, percent: percents[percents.length - 1] };
+}
+function setEquityUnit(unit) {
+  if (unit === equityUnit) return;
+  equityUnit = unit;
+  try { localStorage.setItem("journal-equity-unit", unit); } catch (error) {}
+  renderMetrics();
+  if (!motionOn()) return;
+  document.querySelectorAll(".hero-spark").forEach((svg) => svg.animate([{ clipPath: "inset(0 100% 0 0)" }, { clipPath: "inset(0 0 0 0)" }], { duration: 700, easing: "cubic-bezier(0.3, 0, 0.2, 1)" }));
+  document.querySelectorAll(".hero-month b").forEach(pop);
 }
 function sparkPath(points) {
   const low = Math.min(...points), span = Math.max(...points) - low || 1;
@@ -456,7 +487,7 @@ function paintMetrics(tiles) {
   if (box.dataset.stamp !== stamp) {
     box.dataset.stamp = stamp;
     box.innerHTML = tiles.map((tile) => `<article class="metric${tile.hero ? " hero" : ""}" data-tile="${esc(tile.id)}"><span>${esc(tile.label)}</span><strong></strong><em></em>${tile.hero
-      ? `<p class="hero-month" hidden><b></b> last 30 days</p><svg class="hero-spark" viewBox="0 0 300 80" preserveAspectRatio="none" aria-hidden="true" hidden><path class="area"/><path class="line" pathLength="1"/></svg>` : ""}</article>`).join("");
+      ? `<div class="mr-unit hero-unit" role="group" aria-label="Show the 30-day graph as" hidden><button type="button" data-equity-unit="money" aria-label="Money">$</button><button type="button" data-equity-unit="pct" aria-label="Percent">%</button></div><p class="hero-month" hidden><b></b> last 30 days</p><svg class="hero-spark" viewBox="0 0 300 80" preserveAspectRatio="none" aria-hidden="true" hidden><path class="area"/><path class="line" pathLength="1"/></svg>` : ""}</article>`).join("");
   }
   tiles.forEach((tile, index) => {
     const el = box.children[index];
@@ -472,17 +503,25 @@ function paintMetrics(tiles) {
     const svg = el.querySelector(".hero-spark"), note = el.querySelector(".hero-month");
     svg.toggleAttribute("hidden", !drawn);
     note.hidden = !drawn;
+    el.querySelector(".hero-unit").hidden = !drawn;
+    el.querySelectorAll("[data-equity-unit]").forEach((button) => {
+      const on = button.dataset.equityUnit === equityUnit;
+      button.classList.toggle("on", on);
+      button.setAttribute("aria-pressed", String(on));
+    });
     if (!drawn) return;
-    const line = sparkPath(spark.points);
+    const percent = equityUnit === "pct";
+    const result = percent ? spark.percent : spark.total;
+    const line = sparkPath(percent ? spark.percents : spark.points);
     if (svg.dataset.line !== line) {
       svg.dataset.line = line;
       svg.querySelector(".line").setAttribute("d", line);
       svg.querySelector(".area").setAttribute("d", `${line} L300 80 L0 80 Z`);
     }
-    svg.dataset.dir = spark.total < 0 ? "down" : "up";
+    svg.dataset.dir = result < 0 ? "down" : "up";
     const figure = note.querySelector("b");
-    figure.textContent = amount("pnl", spark.total, spark.currency);
-    figure.className = tone(spark.total);
+    figure.textContent = percent ? mrPct(spark.percent) : amount("pnl", spark.total, spark.currency);
+    figure.className = tone(result);
   });
 }
 
@@ -4063,6 +4102,8 @@ function bind() {
       setCurrency(cur.dataset.currency === "XCD");
       return;
     }
+    const equity = event.target.closest("[data-equity-unit]");
+    if (equity) { setEquityUnit(equity.dataset.equityUnit); return; }
     const eye = event.target.closest("[data-eye-page]");
     if (eye) {
       togglePage(eye.dataset.eyePage);

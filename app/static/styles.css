@@ -2292,6 +2292,9 @@ html:not([data-fx="full"]) .ambient::before, html:not([data-fx="full"]) .ambient
 #metrics .hero { grid-column: 1; grid-row: span 2; min-height: 212px; padding: 22px 24px; display: flex; flex-direction: column; align-items: flex-start; }
 #metrics .hero > :not(svg) { position: relative; z-index: 1; }
 #metrics .hero strong { font-size: clamp(34px, 4.4vw, 54px); line-height: 1.1; letter-spacing: -0.035em; }
+.mr-unit button.on:hover { color: var(--paper); } /* stays readable on its light fill */
+#metrics .hero .hero-unit { position: absolute; top: 18px; right: 18px; }
+.hero-unit button { min-width: 38px; min-height: 32px; }
 .hero-month { margin: 8px 0 0; color: var(--muted); font-size: 13px; font-weight: 600; }
 .hero-spark { position: absolute; left: 0; right: 0; bottom: 0; width: 100%; height: 52%; }
 .hero-spark path { fill: none; stroke: var(--gain); stroke-width: 2.5; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
