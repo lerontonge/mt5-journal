@@ -42,10 +42,8 @@ function syncThemeColor() {
 }
 
 function syncAppearance() {
-  const select = $("theme-select");
-  if (!select) return;
+  if (!$("theme-grid")) return;
   const theme = document.documentElement.dataset.theme || "dracula";
-  select.value = theme;
   const fontSelect = $("font-select");
   if (fontSelect) fontSelect.value = document.documentElement.dataset.font || "manrope";
   document.querySelectorAll("#mode-switch button").forEach((button) => {
@@ -54,6 +52,8 @@ function syncAppearance() {
     button.setAttribute("aria-pressed", on ? "true" : "false");
     button.disabled = theme === "amoled" && button.dataset.mode === "light";
   });
+  renderThemeGrid();
+  syncEffects();
   syncThemeColor();
 }
 
@@ -200,6 +200,7 @@ function setHidden(keys, on) {
 function togglePage(page) {
   const keys = PAGE_KEYS[page] || [];
   setHidden(keys, !keys.every((key) => hidden.has(key)));
+  blurAmounts($(`page-${page}`));
 }
 function toggleKey(key) {
   if (key === "all") setHidden(HIDE_KEYS, !HIDE_KEYS.every((item) => hidden.has(item)));
@@ -417,25 +418,72 @@ function renderMetrics() {
     if (trade.status === "open") openCount += 1;
     if (trade.status === "closed" && trade.close_time >= startUnix) closedToday += trade.net;
   }
-  const bits = [];
-  if (groups.size === 0) {
-    bits.push(metric("Equity", "—"), metric("Balance", "—"), metric("Floating", "—"));
-  } else {
-    for (const [currency, row] of groups) {
-      bits.push(
-        metric("Equity", amount("balance", row.equity, currency), shownCurrency(currency)),
-        metric("Balance", amount("balance", row.balance, currency), shownCurrency(currency)),
-        metric("Floating", amount("balance", row.floating, currency), shownCurrency(currency), tone(row.floating)),
-      );
-    }
+  const tiles = [];
+  if (!groups.size) groups.set("", null);
+  for (const [currency, row] of groups) {
+    const unit = currency && shownCurrency(currency);
+    const show = (value) => (row ? amount("balance", value, currency) : "—");
+    tiles.push(
+      { id: `equity-${currency}`, label: "Equity", value: row && row.equity, show, extra: unit, hero: true, spark: row && monthCurve(currency) },
+      { id: `balance-${currency}`, label: "Balance", value: row && row.balance, show, extra: unit },
+      { id: `floating-${currency}`, label: "Floating", value: row && row.floating, show, extra: unit, tone: row ? tone(row.floating) : "" },
+    );
   }
-  bits.push(metric("Closed today", amount("pnl", closedToday), showXcd ? shownCurrency() : "", tone(closedToday)));
-  bits.push(metric("Open trades", String(openCount)));
-  $("metrics").innerHTML = bits.join("");
+  tiles.push({ id: "today", label: "Closed today", value: closedToday, show: (value) => amount("pnl", value), extra: showXcd ? shownCurrency() : "", tone: tone(closedToday) });
+  tiles.push({ id: "open", label: "Open trades", value: openCount, show: (value) => String(Math.round(value)) });
+  paintMetrics(tiles);
+  setMood(closedToday);
 }
 
-function metric(label, value, extra = "", className = "") {
-  return `<article class="metric"><span>${esc(label)}</span><strong class="${className}">${esc(value)}</strong>${extra ? `<em>${esc(extra)}</em>` : ""}</article>`;
+// The running result of the last 30 days (closed trades), for the line behind Equity.
+function monthCurve(currency) {
+  const from = Date.now() / 1000 - 30 * 86400;
+  const trades = accountTrades(true)
+    .filter((trade) => trade.status === "closed" && trade.close_time >= from && (trade.currency || "USD") === currency)
+    .sort((a, b) => a.close_time - b.close_time);
+  let total = 0;
+  return { currency, points: [0, ...trades.map((trade) => (total += Number(trade.net) || 0))], total };
+}
+function sparkPath(points) {
+  const low = Math.min(...points), span = Math.max(...points) - low || 1;
+  return points.map((value, index) => `${index ? "L" : "M"}${((index / (points.length - 1)) * 300).toFixed(1)} ${(74 - ((value - low) / span) * 66).toFixed(1)}`).join(" ");
+}
+
+// The tiles stay in place between refreshes, so a hover or a rolling number isn't cut off every few seconds.
+function paintMetrics(tiles) {
+  const box = $("metrics");
+  const stamp = tiles.map((tile) => tile.id).join("|");
+  if (box.dataset.stamp !== stamp) {
+    box.dataset.stamp = stamp;
+    box.innerHTML = tiles.map((tile) => `<article class="metric${tile.hero ? " hero" : ""}" data-tile="${esc(tile.id)}"><span>${esc(tile.label)}</span><strong></strong><em></em>${tile.hero
+      ? `<p class="hero-month" hidden><b></b> last 30 days</p><svg class="hero-spark" viewBox="0 0 300 80" preserveAspectRatio="none" aria-hidden="true" hidden><path class="area"/><path class="line" pathLength="1"/></svg>` : ""}</article>`).join("");
+  }
+  tiles.forEach((tile, index) => {
+    const el = box.children[index];
+    const strong = el.querySelector("strong");
+    strong.className = tile.tone || "";
+    rollTo(strong, tile.value, tile.show);
+    const unit = el.querySelector("em");
+    unit.textContent = tile.extra || "";
+    unit.hidden = !tile.extra;
+    if (!tile.hero) return;
+    const spark = tile.spark;
+    const drawn = Boolean(spark && spark.points.length > 2);
+    const svg = el.querySelector(".hero-spark"), note = el.querySelector(".hero-month");
+    svg.toggleAttribute("hidden", !drawn);
+    note.hidden = !drawn;
+    if (!drawn) return;
+    const line = sparkPath(spark.points);
+    if (svg.dataset.line !== line) {
+      svg.dataset.line = line;
+      svg.querySelector(".line").setAttribute("d", line);
+      svg.querySelector(".area").setAttribute("d", `${line} L300 80 L0 80 Z`);
+    }
+    svg.dataset.dir = spark.total < 0 ? "down" : "up";
+    const figure = note.querySelector("b");
+    figure.textContent = amount("pnl", spark.total, spark.currency);
+    figure.className = tone(spark.total);
+  });
 }
 
 function instancesFor(account) {
@@ -474,7 +522,7 @@ function renderTerminals() {
       cards.push(`<article class="terminal off"><span class="meta"><i class="dot"></i>${esc(terminal.label)}</span><strong>Not connected</strong><p>${esc(terminal.error || "Waiting for a login")}</p></article>`);
     }
   }
-  $("settings-terminals").innerHTML = cards.join("");
+  setHtml($("settings-terminals"), cards.join(""));
 }
 
 function renderAccountSwitch() {
@@ -534,6 +582,7 @@ function showPage(name) {
   if (insights) renderInsights();
   if (settings) { renderMe(); loadUsers(); loadNotifySettings(); loadNetwork(); loadTelegram(); loadFriday(true); loadRisk(true); loadBackupStatus(); }
   requestAnimationFrame(() => replayCharts($(`page-${name}`)));
+  enterPage(name);
   if (settings) renderTerminals();
   if (watchlist) startWatch();
   else stopWatch();
@@ -653,7 +702,7 @@ function renderEditor() {
 
 function renderStars() {
   $("stars").innerHTML = [1, 2, 3, 4, 5].map((value) => {
-    return `<button type="button" data-star="${value}" class="${rating >= value ? "on" : ""}" aria-label="${value} star">${value}</button>`;
+    return `<button type="button" data-star="${value}" class="${rating >= value ? "on" : ""}" aria-label="${value} star${value === 1 ? "" : "s"}" aria-pressed="${rating >= value}">${STAR}</button>`;
   }).join("");
   $("stars").querySelectorAll("button").forEach((button) => {
     button.addEventListener("click", () => {
@@ -662,6 +711,7 @@ function renderStars() {
       dirty = true;
       $("save-state").textContent = "Unsaved";
       renderStars();
+      if (rating === value) burstFrom($("stars").children[value - 1], 8 + value * 5);
     });
   });
 }
@@ -701,6 +751,7 @@ async function saveNote() {
   if (trade.key === selectedKey && $("tags").value === sentTags) $("tags").value = trade.tags.join(", ");
   dirty = false;
   $("save-state").textContent = "Saved";
+  pop($("save-state"));
   tagFilterStamp = "";
   renderTable();
   renderTagSuggest();
@@ -1595,7 +1646,7 @@ function runningTotal(days) {
 // what it shows changes (not on the quiet refresh every few seconds) and when you open its page.
 const MOTION = !(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
 function animateChart(box) {
-  if (!MOTION || !box || box.offsetParent === null) return;
+  if (!motionOn() || !box || box.offsetParent === null) return;
   const parts = box.querySelectorAll(".bar, .fill, .insight-fill, .p-bar i");
   const step = parts.length > 1 ? Math.min(28, 420 / parts.length) : 0;
   parts.forEach((part, index) => part.style.setProperty("--i", `${Math.round(index * step)}ms`));
@@ -1627,7 +1678,7 @@ function countTo(el, value, format, key) {
   el._key = key;
   el._value = value;
   cancelAnimationFrame(el._frame);
-  if (!MOTION || from === value || hidden.has("review")) { el.textContent = format(value); return; }
+  if (!motionOn() || from === value || hidden.has("review")) { el.textContent = format(value); return; }
   const began = performance.now(), length = 900;
   const step = (now) => {
     const t = Math.min(1, (now - began) / length);
@@ -1638,7 +1689,7 @@ function countTo(el, value, format, key) {
   el._frame = requestAnimationFrame(step);
 }
 function replayCharts(page) {
-  if (!MOTION || !page) return;
+  if (!motionOn() || !page) return;
   page.querySelectorAll("[data-anim]").forEach((box) => animateChart(box));
 }
 
@@ -1838,6 +1889,7 @@ function shiftMonth(delta) {
   view.year = date.getFullYear();
   view.month = date.getMonth();
   renderDashboard();
+  waveCalendar(delta);
 }
 
 function breakdown(trades, keyFn) {
@@ -2488,6 +2540,7 @@ async function refresh() {
       filters.account = "all";
       localStorage.setItem("journal-account", "all");
     }
+    noticeClosedTrades();
     renderStatus();
     renderAccountSwitch();
     syncCurrencySwitch();
@@ -3499,23 +3552,23 @@ function renderPortSummary(total, currency) {
   const box = $("port-summary");
   if (trading.count) {
     box.dataset.cards = "6";
-    box.innerHTML = [
+    setHtml(box, [
       card("Net Worth", portMoney(total.value + trading.balance, currency), `${shown} · investments + trading`),
       card("Investments", portMoney(total.value, currency), `${total.count} holding${total.count === 1 ? "" : "s"}`),
       card("Trading balance", portMoney(trading.balance, currency), `${trading.count} account${trading.count === 1 ? "" : "s"} · equity ${portMoney(trading.equity, currency)}`),
       card("Unrealized profit", portSigned(total.unrealized, currency), total.unrealized_pct == null ? "On open holdings" : signedPct(total.unrealized_pct), tone(total.unrealized)),
       card("Realized profit", portSigned(total.realized, currency), "From completed sales", tone(total.realized)),
       card("Cost", portMoney(total.cost, currency), "Paid, fees included"),
-    ].join("");
+    ].join(""));
     return;
   }
   box.dataset.cards = "4";
-  box.innerHTML = [
+  setHtml(box, [
     card("Value", portMoney(total.value, currency), `${shown} · ${total.count} holding${total.count === 1 ? "" : "s"}`),
     card("Cost", portMoney(total.cost, currency), "Paid, fees included"),
     card("Unrealized profit", portSigned(total.unrealized, currency), total.unrealized_pct == null ? "On open holdings" : signedPct(total.unrealized_pct), tone(total.unrealized)),
     card("Realized profit", portSigned(total.realized, currency), "From completed sales", tone(total.realized)),
-  ].join("");
+  ].join(""));
 }
 
 function renderPortPriceNote(positions) {
@@ -4024,14 +4077,21 @@ function bind() {
     dashStamp = "";
     renderDashboard();
   });
-  $("theme-select").addEventListener("change", (event) => {
-    setAppearance(event.target.value, modePreference());
+  $("theme-grid").addEventListener("click", (event) => {
+    const tile = event.target.closest("[data-theme-pick]");
+    if (!tile || tile.dataset.themePick === document.documentElement.dataset.theme) return;
+    spreadFrom(event, () => setAppearance(tile.dataset.themePick, modePreference()));
+  });
+  $("fx-switch").addEventListener("click", (event) => {
+    const button = event.target.closest("[data-fx-level]");
+    if (button) setEffects(button.dataset.fxLevel);
   });
   $("font-select").addEventListener("change", (event) => setFont(event.target.value));
   $("mode-switch").addEventListener("click", (event) => {
     const button = event.target.closest("button[data-mode]");
     if (!button || button.disabled) return;
-    setAppearance(document.documentElement.dataset.theme || "dracula", button.dataset.mode);
+    if (button.dataset.mode === document.documentElement.dataset.mode) return;
+    spreadFrom(event, () => setAppearance(document.documentElement.dataset.theme || "dracula", button.dataset.mode));
   });
   $("review-period").addEventListener("click", (event) => {
     const button = event.target.closest("button[data-period]");
@@ -4081,6 +4141,7 @@ function bind() {
       renderDashboard();
     }, 150);
   });
+  bindEffects();
   $("month-prev").addEventListener("click", () => shiftMonth(-1));
   $("month-next").addEventListener("click", () => shiftMonth(1));
   const setMr = (key, value) => { try { localStorage.setItem(key, value); } catch (error) {} };
@@ -4364,13 +4425,13 @@ function reveal() {
   try { greet = sessionStorage.getItem("journal-greet") === "1"; sessionStorage.removeItem("journal-greet"); } catch (error) {}
   const show = () => {
     document.documentElement.dataset.auth = "ok";
-    requestAnimationFrame(() => { try { replayCharts(pageName()); } catch (error) {} });
+    requestAnimationFrame(() => { try { replayCharts($(`page-${pageName()}`)); rollFromZero(); armReveal(pageName()); } catch (error) {} });
   };
   if (!greet || !me) { show(); return; }
   const splash = document.createElement("div");
   splash.className = "greet-splash";
   splash.setAttribute("role", "status");
-  splash.innerHTML = `<p>${esc(greetingFor())},</p><strong>${esc(firstName(me.name))}</strong>`;
+  splash.innerHTML = `<p>${esc(greetingFor())},</p><strong aria-label="${esc(firstName(me.name))}">${letters(firstName(me.name))}</strong>`;
   document.body.appendChild(splash);
   document.documentElement.dataset.auth = "greet"; // the journal stays hidden behind the greeting
   let done = false;
@@ -4428,6 +4489,8 @@ function renderBell() {
   const count = $("bell-count");
   if (!count) return;
   const unread = Number(info.unread || 0);
+  if (unread > Number(count.dataset.unread || 0)) ringBell();
+  count.dataset.unread = String(unread);
   count.hidden = !unread;
   count.textContent = unread > 9 ? "9+" : String(unread);
   $("bell").setAttribute("aria-label", unread ? `Notifications, ${unread} unread` : "Notifications");
@@ -5220,15 +5283,15 @@ function renderRiskCard() {
     .filter((row) => row.daily_loss || row.drawdown_pct)
     .filter((row) => filters.account === "all" || String(filters.account).split("@")[0] === String(row.login));
   card.hidden = !rows.length;
-  if (!rows.length) { card.innerHTML = ""; return; }
+  if (!rows.length) { setHtml(card, ""); return; }
   const worst = Math.max(...rows.map((row) => Math.max(row.daily_used || 0, row.drawdown_used || 0)));
   const head = worst >= 1 ? "Limit reached" : worst >= 0.8 ? "Close to a limit" : "Within limits";
   card.dataset.level = riskLevel(worst);
-  card.innerHTML = `<div class="risk-head"><h2>Risk Today</h2><span class="risk-pill">${esc(head)}</span>${me && me.admin ? `<a class="linkish" href="#settings-risk" data-goto-risk>Limits</a>` : ""}</div>
+  setHtml(card, `<div class="risk-head"><h2>Risk Today</h2><span class="risk-pill">${esc(head)}</span>${me && me.admin ? `<a class="linkish" href="#settings-risk" data-goto-risk>Limits</a>` : ""}</div>
     <div class="risk-grid">${rows.map((row) => `<div class="risk-acct${row.live ? "" : " stale"}">
       <div class="risk-name"><b>${esc(row.login)}</b>${row.name ? `<span>${esc(row.name)}</span>` : ""}${row.live ? "" : `<em>offline</em>`}</div>
       ${riskLines(row)}
-    </div>`).join("")}</div>`;
+    </div>`).join("")}</div>`);
 }
 
 function renderRiskSettings() {
@@ -5505,6 +5568,392 @@ function bindPullToRefresh() {
   window.addEventListener("touchend", end, { passive: true });
   window.addEventListener("touchcancel", end, { passive: true });
 }
+
+// ---------------------------------------------------------------------------------------------
+// Effects: what moves, glows and pops when you hover, scroll, tap or do something.
+// Three levels (Settings > Appearance): full, calm (no tilt, particles or moving background) and off.
+// They live here rather than in a file of their own because the server only serves the files it knows by name.
+// ---------------------------------------------------------------------------------------------
+const FX_LEVELS = ["full", "calm", "off"];
+const FX_ORDER = ["overview", "log", "watchlist", "portfolio", "insights", "news", "settings"];
+const FX_PRESS = "button, .btn, .icon-link, #pages a, .chip, .metric, tr[data-key], .watch-row";
+const FX_REVEAL = ".metric, .friday-card, .risk-card, .session-panel, .dashboard, .dash-card, .review, .fx-stats, .split > div, .book, .editor, .watch-panel, .port-panel, .port-card, .insights-page, .insight-card, .news-page, .news-col, .settings-page";
+const FX_TILES = ".metric, .insight-card, .theme-tile";
+const FX_PANELS = ".session-panel, .risk-card, .dashboard, .review, .book, .watch-panel, .port-panel, .news-page, .settings-page";
+
+function fxLevel() { return document.documentElement.dataset.fx || "full"; }
+function motionOn() { return MOTION && fxLevel() !== "off"; }
+function fullFx() { return fxLevel() === "full"; }
+
+function setHtml(el, html) {
+  if (el._html === html && el.childNodes.length) return;
+  el._html = html;
+  el.innerHTML = html;
+}
+function setEffects(level) {
+  if (!FX_LEVELS.includes(level)) return;
+  document.documentElement.dataset.fx = level;
+  try { localStorage.setItem("journal-effects", level); } catch (error) {}
+  syncEffects();
+  placeNavBlob(false);
+  if (level === "full") burstFrom(document.querySelector('[data-fx-level="full"]'), 26);
+}
+function syncEffects() {
+  document.querySelectorAll("[data-fx-level]").forEach((button) => {
+    const on = button.dataset.fxLevel === fxLevel();
+    button.classList.toggle("on", on);
+    button.setAttribute("aria-pressed", String(on));
+  });
+  if (!MOTION) $("fx-note").textContent = "This device asks for less motion, so charts and pages stay still";
+}
+
+// ---- numbers ----
+function rollTo(el, value, format) {
+  const from = el._value;
+  el._show = format;
+  cancelAnimationFrame(el._frame);
+  if (value == null) { el._value = undefined; el.textContent = format(value); return; }
+  el._value = value;
+  if (from === undefined || from === value || fxLevel() === "off") { el.textContent = format(value); return; }
+  const began = performance.now();
+  const step = (now) => {
+    const t = Math.min(1, Math.max(0, (now - began) / 800));
+    el.textContent = t < 1 ? format(from + (value - from) * (1 - Math.pow(1 - t, 4))) : format(value);
+    if (t < 1) el._frame = requestAnimationFrame(step);
+  };
+  el._frame = requestAnimationFrame(step);
+}
+function rollFromZero() {
+  document.querySelectorAll("#metrics strong").forEach((el) => {
+    if (el._value === undefined) return;
+    const value = el._value;
+    el._value = 0;
+    rollTo(el, value, el._show);
+  });
+}
+function pop(el) {
+  if (el && fxLevel() !== "off") el.animate([{ scale: 1 }, { scale: 1.18 }, { scale: 1 }], { duration: 360, easing: "ease-out" });
+}
+// The eye button: amounts come in or go out of focus instead of just switching.
+function blurAmounts(page) {
+  if (!page || fxLevel() === "off") return;
+  const all = page.querySelectorAll(".metric strong, .hero-month b, .day .p, .month-net, .wk-cell b, .fx-row strong, .review-headline, .insight-value, td.num, .w-pl b, .port-list b");
+  [...all].filter((el) => { const box = el.getBoundingClientRect(); return box.width && box.bottom > 0 && box.top < innerHeight; }).slice(0, 80)
+    .forEach((el) => el.animate([{ filter: "blur(9px)", opacity: 0.2 }, { filter: "blur(0)", opacity: 1 }], { duration: 420, easing: "ease-out" }));
+}
+// The background leans green or red with today's closed result (neutral while amounts are hidden).
+function setMood(today) {
+  document.documentElement.dataset.mood = isHidden("pnl") || !today ? "" : today > 0 ? "up" : "down";
+}
+
+// ---- clicks and taps: a ripple from the exact spot ----
+// Drawn on top of the page, so a list that redraws under it can't cut it short.
+function ripple(el, x, y) {
+  const box = el.getBoundingClientRect();
+  if (!box.width) return;
+  if (!x && !y) { x = box.left + box.width / 2; y = box.top + box.height / 2; }
+  const style = getComputedStyle(el);
+  const clip = document.createElement("span");
+  clip.className = "fx-ripple";
+  clip.style.cssText = `left:${box.left}px;top:${box.top}px;width:${box.width}px;height:${box.height}px;border-radius:${style.borderRadius};color:${style.color}`;
+  const size = 2 * Math.hypot(Math.max(x - box.left, box.right - x), Math.max(y - box.top, box.bottom - y));
+  const wave = document.createElement("i");
+  wave.style.cssText = `width:${size}px;height:${size}px;left:${x - box.left - size / 2}px;top:${y - box.top - size / 2}px`;
+  clip.appendChild(wave);
+  document.body.appendChild(clip);
+  setTimeout(() => clip.remove(), 620);
+  if (!el.matches("tr, .day")) el.animate([{ scale: 1 }, { scale: 0.955 }, { scale: 1.015 }, { scale: 1 }], { duration: 340, easing: "ease-out" });
+}
+function bindRipples() {
+  let mouse = false;
+  const press = (event) => {
+    if (fxLevel() === "off" || !event.isTrusted || !event.target.closest) return;
+    const el = event.target.closest(FX_PRESS);
+    if (el && !el.disabled && !el.matches(".toggle")) ripple(el, event.clientX, event.clientY);
+  };
+  // A mouse ripples on press. A finger ripples on the tap itself, so scrolling past a row doesn't set it off.
+  document.addEventListener("pointerdown", (event) => { mouse = event.pointerType === "mouse"; if (mouse && event.button === 0) press(event); }, true);
+  document.addEventListener("click", (event) => { if (!mouse || event.detail === 0) press(event); }, true);
+  document.addEventListener("scroll", () => document.querySelectorAll(".fx-ripple").forEach((el) => el.remove()), { capture: true, passive: true });
+}
+
+// ---- particles ----
+let bits = [];
+let bitsCanvas = null;
+let bitsAt = 0;
+function burst(x, y, count, power = 1) {
+  if (!fullFx() || document.hidden) return;
+  const colors = ["--brass", "--gain", "--open", "--growth", "--ink"].map(paint);
+  for (let i = 0; i < count; i += 1) {
+    const angle = Math.random() * Math.PI * 2, speed = (90 + Math.random() * 260) * power;
+    bits.push({ x, y, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed - 160 * power, size: 3 + Math.random() * 5, turn: Math.random() * 6, spin: (Math.random() - 0.5) * 14,
+      color: colors[i % colors.length], round: i % 3 === 0, life: 0, span: (0.6 + Math.random() * 0.5) * (0.6 + power * 0.5) });
+  }
+  if (bitsCanvas) return;
+  bitsCanvas = document.createElement("canvas");
+  bitsCanvas.className = "fx-canvas";
+  const scale = Math.min(2, devicePixelRatio || 1);
+  bitsCanvas.width = innerWidth * scale;
+  bitsCanvas.height = innerHeight * scale;
+  document.body.appendChild(bitsCanvas);
+  const pen = bitsCanvas.getContext("2d");
+  pen.scale(scale, scale);
+  bitsAt = performance.now();
+  const frame = (now) => {
+    const dt = Math.min(0.04, Math.max(0, (now - bitsAt) / 1000));
+    bitsAt = now;
+    pen.clearRect(0, 0, innerWidth, innerHeight);
+    bits = bits.filter((bit) => (bit.life += dt) < bit.span);
+    for (const bit of bits) {
+      bit.vy += 620 * dt; bit.vx *= 1 - 1.4 * dt;
+      bit.x += bit.vx * dt; bit.y += bit.vy * dt; bit.turn += bit.spin * dt;
+      pen.save();
+      pen.globalAlpha = Math.min(1, (1 - bit.life / bit.span) * 2);
+      pen.translate(bit.x, bit.y);
+      pen.rotate(bit.turn);
+      pen.fillStyle = bit.color;
+      if (bit.round) { pen.beginPath(); pen.arc(0, 0, bit.size / 2, 0, 7); pen.fill(); }
+      else pen.fillRect(-bit.size / 2, -bit.size / 4, bit.size, bit.size / 2);
+      pen.restore();
+    }
+    if (bits.length) requestAnimationFrame(frame);
+    else { bitsCanvas.remove(); bitsCanvas = null; }
+  };
+  requestAnimationFrame(frame);
+}
+function burstFrom(el, count, power) {
+  if (!el) return;
+  const box = el.getBoundingClientRect();
+  if (box.width) burst(box.left + box.width / 2, box.top + box.height / 2, count, power);
+}
+
+// ---- a trade closes while you're watching: a note, and confetti when it won ----
+let closedSeen = null;
+function noticeClosedTrades() {
+  const done = state.trades.filter((trade) => trade.status === "closed" && trade.settled !== false);
+  const before = closedSeen;
+  closedSeen = new Set(done.map((trade) => trade.key));
+  if (!before || fxLevel() === "off" || document.hidden) return;
+  // Broker clocks can be hours off, so "just now" is generous. Older ones are history being loaded.
+  const fresh = done.filter((trade) => !before.has(trade.key) && Math.abs(Date.now() / 1000 - trade.close_time) < 6 * 3600);
+  if (!fresh.length) return;
+  const one = fresh.length === 1 ? fresh[0] : null;
+  const net = fresh.reduce((sum, trade) => sum + (Number(trade.net) || 0), 0);
+  const mixed = new Set(fresh.map((trade) => trade.currency)).size > 1;
+  const toast = document.createElement("button");
+  toast.type = "button";
+  toast.className = "toast";
+  toast.dataset.tone = net > 0 ? "gain" : net < 0 ? "loss" : "";
+  toast.innerHTML = `<span>${one ? `${esc(one.symbol)} ${esc(one.side)} closed` : `${fresh.length} trades closed`}</span> ${mixed ? "" : `<b class="${tone(net)}">${esc(amount("trades", net, fresh[0].currency))}</b>`}`;
+  $("toasts").appendChild(toast);
+  const leave = () => { toast.classList.add("out"); setTimeout(() => toast.remove(), 300); };
+  toast.addEventListener("click", () => {
+    leave();
+    if (one) { filters.day = dayKey(one.close_time); renderDashboard(); selectTrade(one.key); }
+    location.hash = "log";
+  });
+  setTimeout(leave, 6000);
+  if (net > 0 && !isHidden("trades")) requestAnimationFrame(() => burstFrom(toast, 90, 1.6));
+}
+function ringBell() {
+  const icon = $("bell").querySelector("svg");
+  if (fxLevel() !== "off") icon.animate([0, 16, -14, 10, -6, 0].map((deg) => ({ transform: `rotate(${deg}deg)` })), { duration: 800, easing: "ease-in-out" });
+}
+
+// ---- pages: slide in from the side you're heading to, and the tab marker glides across ----
+let fxPage = null;
+function pageScroller() {
+  return matchMedia("(max-width: 999.98px)").matches ? document.querySelector(".wrap") : document.scrollingElement;
+}
+function enterPage(name) {
+  const before = fxPage;
+  fxPage = name;
+  if (before !== null && before !== name) {
+    document.documentElement.style.setProperty("--enter-x", FX_ORDER.indexOf(name) > FX_ORDER.indexOf(before) ? "24px" : "-24px");
+    pageScroller().scrollTop = 0;
+  }
+  placeNavBlob(before !== null && before !== name);
+  armReveal(name);
+  if (name === "overview") waveCalendar(0);
+  if (name === "log") wave($("table-scroll").querySelectorAll("tbody tr"), 24);
+}
+function placeNavBlob(glide) {
+  const blob = $("nav-blob");
+  const icon = document.querySelector("#pages a.on .nav-ic");
+  if (!icon || !icon.offsetParent) { blob.style.opacity = "0"; blob._box = null; return; }
+  const base = $("pages").getBoundingClientRect(), at = icon.getBoundingClientRect();
+  const box = { left: at.left - base.left, top: at.top - base.top, width: at.width, height: at.height };
+  const css = (b) => ({ transform: `translate(${b.left}px, ${b.top}px)`, width: `${b.width}px`, height: `${b.height}px` });
+  const from = blob._box;
+  blob._box = box;
+  Object.assign(blob.style, css(box), { opacity: "1" });
+  if (!glide || !from || !motionOn()) return;
+  const left = Math.min(from.left, box.left), top = Math.min(from.top, box.top);
+  const stretched = { left, top, width: Math.max(from.left, box.left) + box.width - left, height: Math.max(from.top, box.top) + box.height - top };
+  blob.animate([css(from), { ...css(stretched), offset: 0.4 }, css(box)], { duration: 420, easing: "cubic-bezier(0.3, 0, 0.2, 1)" });
+}
+
+// ---- scrolling: cards rise in as you reach them, and their charts draw at that moment ----
+let revealer = null;
+function armReveal(name) {
+  const page = $(`page-${name}`);
+  if (revealer) revealer.disconnect();
+  document.querySelectorAll(".fx-wait").forEach((el) => el.classList.remove("fx-wait"));
+  if (!page || !motionOn() || !("IntersectionObserver" in window)) return;
+  revealer = new IntersectionObserver((entries) => {
+    entries.filter((entry) => entry.isIntersecting).forEach((entry, index) => {
+      const el = entry.target;
+      revealer.unobserve(el);
+      el.classList.remove("fx-wait");
+      el.animate([{ opacity: 0, translate: "0 26px" }, { opacity: 1, translate: "0 0" }], { duration: 520, delay: Math.min(index, 8) * 45, easing: "cubic-bezier(0.2, 0.9, 0.3, 1)", fill: "backwards" });
+      el.querySelectorAll("[data-anim]").forEach((box) => { if (!box.closest(".fx-wait")) animateChart(box); });
+    });
+  }, { rootMargin: "0px 0px -6% 0px" });
+  page.querySelectorAll(FX_REVEAL).forEach((el) => { el.classList.add("fx-wait"); revealer.observe(el); });
+}
+function wave(items, step) {
+  if (!motionOn()) return;
+  [...items].slice(0, 45).forEach((el, index) => el.animate([{ opacity: 0, translate: "0 10px" }, { opacity: 1, translate: "0 0" }], { duration: 320, delay: index * step, easing: "ease-out", fill: "backwards" }));
+}
+function waveCalendar(direction) {
+  if (!motionOn()) return;
+  $("calendar").querySelectorAll(".day, .wk-cell").forEach((el, index) => {
+    const order = direction < 0 ? 40 - index : index;
+    el.animate([{ opacity: 0, transform: `translateX(${direction * 26}px) scale(0.86)` }, { opacity: 1, transform: "none" }], { duration: 340, delay: Math.max(0, order) * 9, easing: "cubic-bezier(0.2, 0.9, 0.3, 1.2)", fill: "backwards" });
+  });
+}
+function bindScroll() {
+  let queued = false;
+  const update = () => {
+    queued = false;
+    const box = pageScroller();
+    const room = box.scrollHeight - box.clientHeight;
+    $("nav-progress").style.setProperty("--done", String(room > 40 ? Math.min(1, Math.max(0, box.scrollTop / room)) : 0));
+    if (fullFx()) $("ambient").style.setProperty("--sy", `${Math.max(-360, Math.round(box.scrollTop * -0.12))}px`);
+  };
+  const queue = () => { if (!queued) { queued = true; requestAnimationFrame(update); } };
+  document.addEventListener("scroll", queue, { capture: true, passive: true });
+  window.addEventListener("hashchange", queue);
+  window.addEventListener("resize", () => { placeNavBlob(false); queue(); });
+  // Tapping the page you're already on goes back to its top.
+  $("pages").addEventListener("click", (event) => {
+    const link = event.target.closest("a.on");
+    if (link && link.getAttribute("href") === `#${pageName()}`) pageScroller().scrollTo({ top: 0, behavior: motionOn() ? "smooth" : "auto" });
+  });
+}
+
+// ---- hover (mouse only): light follows the pointer, small cards tilt towards it, tabs swell like a dock ----
+function bindHover() {
+  if (!matchMedia("(hover: hover) and (pointer: fine)").matches) return;
+  let last = null;
+  const spot = (el, holder) => {
+    const box = el.getBoundingClientRect();
+    holder.style.setProperty("--mx", `${Math.round(last.x - box.left)}px`);
+    holder.style.setProperty("--my", `${Math.round(last.y - box.top)}px`);
+    return box;
+  };
+  const update = () => {
+    const { target } = last;
+    const tile = target.closest(FX_TILES);
+    const panel = target.closest(FX_PANELS);
+    if (panel) spot(panel, panel);
+    if (tile) {
+      // Kept on the parent, so a tile that is redrawn while you hover keeps its tilt.
+      const box = spot(tile, tile.parentElement);
+      const reach = Math.min(7, 1400 / box.width);
+      tile.parentElement.style.setProperty("--ry", `${(((last.x - box.left) / box.width - 0.5) * 2 * reach).toFixed(2)}deg`);
+      tile.parentElement.style.setProperty("--rx", `${(((last.y - box.top) / box.height - 0.5) * -2 * reach).toFixed(2)}deg`);
+    }
+    $("ambient").style.setProperty("--cx", `${Math.round((last.x / innerWidth - 0.5) * 60)}px`);
+    $("ambient").style.setProperty("--cy", `${Math.round((last.y / innerHeight - 0.5) * 60)}px`);
+    last = null;
+  };
+  document.addEventListener("pointermove", (event) => {
+    if (!fullFx() || !event.target.closest) return;
+    if (!last) requestAnimationFrame(update);
+    last = { x: event.clientX, y: event.clientY, target: event.target };
+  }, { passive: true });
+  const nav = $("pages");
+  const icons = [...nav.querySelectorAll(".nav-ic")];
+  nav.addEventListener("pointermove", (event) => {
+    if (!fullFx()) return;
+    icons.forEach((icon) => {
+      const box = icon.getBoundingClientRect();
+      const away = Math.hypot(event.clientX - box.left - box.width / 2, event.clientY - box.top - box.height / 2);
+      icon.style.setProperty("--swell", (1 + 0.32 * Math.max(0, 1 - away / 110)).toFixed(3));
+    });
+  });
+  nav.addEventListener("pointerleave", () => icons.forEach((icon) => icon.style.removeProperty("--swell")));
+}
+
+// ---- themes: pick one from small previews; the new colours spread out from your tap ----
+const THEMES = [["dracula", "Dracula"], ["desk", "Desk"], ["nord", "Nord"], ["aurora", "Aurora"], ["amoled", "AMOLED Black"], ["material", "Lavender"], ["ocean", "Ocean"], ["forest", "Forest"], ["coral", "Coral"]];
+function themeColors(theme, mode) {
+  const key = theme === "amoled" ? `[data-theme="amoled"]` : `[data-theme="${theme}"][data-mode="${mode}"]`;
+  for (const sheet of document.styleSheets) {
+    if (!sheet.href || !sheet.href.includes("/styles.css")) continue;
+    for (const rule of sheet.cssRules) {
+      if (rule.selectorText && rule.selectorText.endsWith(key) && rule.style.getPropertyValue("--bg")) return rule.style;
+    }
+  }
+  return null;
+}
+function renderThemeGrid() {
+  const { theme, mode } = document.documentElement.dataset;
+  setHtml($("theme-grid"), THEMES.map(([id, name]) => {
+    const colors = themeColors(id, modePreference() || mode);
+    const vars = ["--bg", "--paper", "--ink", "--brass", "--gain", "--loss"].map((key) => (colors ? `--t${key.slice(2)}:${colors.getPropertyValue(key).trim()}` : "")).join(";");
+    return `<button type="button" class="theme-tile" data-theme-pick="${id}" aria-pressed="${id === theme}" style="${vars}"><span class="theme-art" aria-hidden="true"><i></i><i></i><i></i><i></i></span><span>${name}</span></button>`;
+  }).join(""));
+}
+function spreadFrom(event, change) {
+  if (!motionOn() || !document.startViewTransition) { change(); return; }
+  let { clientX: x, clientY: y } = event;
+  if (!x && !y) { const box = event.target.getBoundingClientRect(); x = box.left + box.width / 2; y = box.top + box.height / 2; }
+  const radius = Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y));
+  document.documentElement.classList.add("fx-spread");
+  const run = document.startViewTransition(change);
+  run.ready.then(() => document.documentElement.animate({ clipPath: [`circle(0px at ${x}px ${y}px)`, `circle(${radius}px at ${x}px ${y}px)`] }, { duration: 620, easing: "cubic-bezier(0.3, 0, 0.2, 1)", pseudoElement: "::view-transition-new(root)" })).catch(() => {});
+  run.finished.catch(() => {}).then(() => document.documentElement.classList.remove("fx-spread"));
+}
+
+// ---- calendar: swipe sideways to change month ----
+function bindCalendarSwipe() {
+  const box = $("calendar");
+  let from = null;
+  box.addEventListener("touchstart", (event) => {
+    const touch = event.touches[0];
+    from = event.touches.length === 1 && touch.clientX > 24 ? { x: touch.clientX, y: touch.clientY } : null; // the very edge is the phone's own back swipe
+  }, { passive: true });
+  box.addEventListener("touchend", (event) => {
+    if (!from) return;
+    const dx = event.changedTouches[0].clientX - from.x, dy = event.changedTouches[0].clientY - from.y;
+    from = null;
+    if (Math.abs(dx) < 55 || Math.abs(dy) > Math.abs(dx) * 0.6) return;
+    if (dx > 0) shiftMonth(-1);
+    else if (!$("month-next").disabled) shiftMonth(1);
+  }, { passive: true });
+}
+
+function letters(text) {
+  return Array.from(text).map((char, index) => (char === " " ? " " : `<span class="ltr" aria-hidden="true" style="--n:${index}">${esc(char)}</span>`)).join("");
+}
+function bindTitle() {
+  const title = document.querySelector("header h1");
+  title.setAttribute("aria-label", title.textContent.trim());
+  title.innerHTML = letters(title.textContent.trim());
+  title.addEventListener("click", () => {
+    if (fxLevel() === "off") return;
+    title.querySelectorAll(".ltr").forEach((el, index) => el.animate([{ translate: "0 0" }, { translate: "0 -9px", color: paint("--brass") }, { translate: "0 0" }], { duration: 460, delay: index * 28, easing: "ease-in-out" }));
+  });
+}
+function bindEffects() {
+  bindTitle();
+  bindHover();
+  bindScroll();
+  bindCalendarSwipe();
+}
+bindRipples(); // also on the PIN screen
 
 async function startJournal() {
   let info;
