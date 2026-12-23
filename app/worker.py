@@ -70,6 +70,7 @@ ACCOUNT_FIELDS = (
     "margin_free",
     "profit",
     "leverage",
+    "trade_mode",
 )
 
 

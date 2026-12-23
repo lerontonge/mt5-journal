@@ -5,9 +5,10 @@ the bell, pop-ups on open pages, ntfy and Telegram (each user chooses which kind
 
 - Risk: limits are set per account in data/risk.json (Settings > Risk alerts). "Today" is trades closed since
   midnight on this PC plus the open trades' current result (equity minus balance). Open drawdown is the open trades'
-  loss as a share of the balance. A warning comes at 80% of a limit and another when it is reached, each once:
+  loss as a share of the balance. Demo accounts can have limits too, and their alerts say "Demo". A warning comes at 80% of a limit and another when it is reached, each once:
   the daily one once per day, the drawdown one again only after it has recovered below half the limit.
 - Reports: Monday to Friday at the user's report time (this PC's clock), and on Fridays a week summary.
+  Demo accounts are not in the reports.
 - News: high-impact releases for the user's currencies, the chosen number of minutes before.
 
 What has been sent is remembered in data/alerts-state.json, so restarting the journal does not repeat anything.
@@ -159,6 +160,7 @@ class Alerts:
                 "login": login,
                 "name": account.get("name") or "",
                 "currency": account.get("currency") or "USD",
+                "demo": bool(account.get("demo")),
                 "live": account.get("live", True) is not False,
                 "balance": round(balance, 2),
                 "floating": round(floating, 2),
@@ -209,7 +211,7 @@ class Alerts:
                     "level": level,
                     "value": value,
                     "limit": limit,
-                    "name": str(row["login"]) + (f" {row['name']}" if row["name"] else ""),
+                    "name": ("Demo " if row["demo"] else "") + str(row["login"]) + (f" {row['name']}" if row["name"] else ""),
                     "login": row["login"],
                     "currency": row["currency"],
                     "balance": row["balance"],
@@ -221,11 +223,14 @@ class Alerts:
 
     # --- reports ----------------------------------------------------------------------------------
     def summary(self, state: dict, user: dict, since: float, until: float) -> dict[str, dict]:
-        """Per account (that this user may see): closed trades in the period, open trades and balance."""
+        """Per live account (that this user may see): closed trades in the period, open trades and balance.
+
+        Demo accounts are left out, because a report adds its accounts up.
+        """
         out = {}
         for account in state.get("accounts") or []:
             login = account.get("login")
-            if login is None or not allowed(user, login):
+            if login is None or account.get("demo") or not allowed(user, login):
                 continue
             trades = [t for t in state.get("trades") or [] if t.get("login") == login]
             closed = [t for t in trades if t.get("status") == "closed" and since <= _num(t.get("close_time")) < until]

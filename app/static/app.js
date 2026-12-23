@@ -229,7 +229,72 @@ function syncPrivacyControls() {
   if (mode) mode.value = curveMode;
 }
 
-let state = { terminals: [], accounts: [], trades: [], as_of: 0 };
+// Live and demo accounts are two separate books. The page shows one at a time, and `state` holds only that one, so
+// no total, chart or list can mix them. `everything` is the server's whole answer, for the few places that need both.
+let everything = { terminals: [], accounts: [], trades: [], as_of: 0 };
+let state = everything;
+// Kept for this tab only: a fresh open of the app always starts on the live accounts.
+let book = (() => { try { return sessionStorage.getItem("journal-book") === "demo" ? "demo" : "live"; } catch (error) { return "live"; } })();
+const bookAccount = { live: filters.account, demo: "all" }; // the account last picked in each book
+if (book === "demo") filters.account = "all";
+
+function bookState(name) {
+  const mine = (row) => Boolean(row.demo) === (name === "demo");
+  return { ...everything, terminals: everything.terminals.filter(mine), accounts: everything.accounts.filter(mine), trades: everything.trades.filter(mine) };
+}
+function hasDemo() {
+  return everything.accounts.some((account) => account.demo) || everything.terminals.some((terminal) => terminal.demo);
+}
+function saveBook() {
+  try { sessionStorage.setItem("journal-book", book); } catch (error) {}
+}
+function setBook(name) {
+  if (name === book) return;
+  if (dirty) saveNote(); // it sends the note before the trade leaves the screen
+  bookAccount[book] = filters.account;
+  book = name;
+  saveBook();
+  state = bookState(book);
+  filters.account = bookAccount[book];
+  filters.day = "";
+  filters.tag = "";
+  selectedKey = null;
+  dirty = false;
+  dashStamp = ""; tableStamp = ""; reviewStamp = "";
+  renderBook();
+}
+function renderBook() {
+  renderBookSwitch();
+  renderStatus();
+  renderAccountSwitch();
+  syncCurrencySwitch();
+  renderMetrics();
+  renderTerminals();
+  renderInsights();
+  renderTable();
+  renderEditor();
+  renderDashboard();
+  renderReview();
+  renderWatchlist();
+  renderFriday();
+  renderServerLive();
+}
+function renderBookSwitch() {
+  const demo = book === "demo";
+  document.documentElement.dataset.book = book;
+  $("book-switch").hidden = !hasDemo() || pageName() === "portfolio";
+  document.querySelectorAll("#book-switch button").forEach((button) => {
+    const on = button.dataset.book === book;
+    button.classList.toggle("on", on);
+    button.setAttribute("aria-pressed", String(on));
+  });
+  const note = $("demo-note");
+  note.hidden = !demo || ["portfolio", "news"].includes(pageName());
+  const folders = state.terminals.map((terminal) => terminal.label).join(" or ");
+  const text = state.accounts.length ? "Demo accounts. Nothing here counts in your live figures."
+    : `No demo account yet. Open ${demo && folders ? folders : "the demo terminal"} and log in, and it shows up here.`;
+  if (note.textContent !== text) note.textContent = text;
+}
 let selectedKey = null;
 let dirty = false;
 let rating = null;
@@ -525,8 +590,8 @@ function paintMetrics(tiles) {
   });
 }
 
-function instancesFor(account) {
-  const matched = state.terminals.filter((terminal) => {
+function instancesFor(account, terminals = state.terminals) {
+  const matched = terminals.filter((terminal) => {
     const sameLogin = terminal.account && terminal.account.login === account.login && terminal.account.server === account.server;
     return sameLogin || (account.terminals || []).includes(terminal.label);
   });
@@ -564,14 +629,15 @@ function renderTerminals() {
   setHtml($("settings-terminals"), cards.join(""));
 }
 
+function allAccountsLabel() { return book === "demo" ? "All demo accounts" : "All accounts"; }
 function renderAccountSwitch() {
   const el = $("account-switch");
   const keys = ["all", ...state.accounts.map(accountKey)];
   if (!keys.includes(filters.account)) filters.account = "all";
-  const stamp = keys.join("|");
+  const stamp = `${book}|${keys.join("|")}`;
   if (el.dataset.stamp !== stamp) {
     el.dataset.stamp = stamp;
-    const buttons = [`<button type="button" class="switch-btn" data-account="all" aria-pressed="false">All accounts</button>`];
+    const buttons = [`<button type="button" class="switch-btn" data-account="all" aria-pressed="false">${allAccountsLabel()}</button>`];
     for (const account of state.accounts) {
       const key = accountKey(account);
       const hint = [account.name, account.server].filter(Boolean).join(" · ");
@@ -606,6 +672,7 @@ function showPage(name) {
   $("page-portfolio").hidden = !portfolio;
   // Manual investments are separate from the MetaTrader accounts, so the account buttons do not apply.
   $("account-switch").hidden = portfolio;
+  renderBookSwitch();
   $("page-insights").hidden = !insights;
   $("page-settings").hidden = !settings;
   document.querySelectorAll("#pages a, #settings-link").forEach((link) => {
@@ -639,7 +706,7 @@ function showPage(name) {
 function applyAccount(key) {
   if (filters.account === key) return;
   filters.account = key;
-  localStorage.setItem("journal-account", key);
+  if (book === "live") localStorage.setItem("journal-account", key);
   filters.day = "";
   dashStamp = "";
   tableStamp = "";
@@ -1308,7 +1375,7 @@ function renderReview() {
   });
   $("custom-period").hidden = reviewPeriod !== "custom";
   const chosen = state.accounts.find((account) => accountKey(account) === filters.account);
-  const who = chosen ? chosen.name : "All accounts";
+  const who = chosen ? chosen.name : allAccountsLabel();
   $("review-note").textContent = `${who} · ${periodLabel(reviewPeriod)}${botsOnly ? " · Bots only" : ""}. Gain excludes deposits. Drawdown is the drop from the high of this view.`;
   const { start, end } = periodBounds();
   const closedSince = accountTrades().filter((trade) => trade.status === "closed" && trade.close_time >= start);
@@ -2581,7 +2648,9 @@ async function refresh() {
     const response = await fetch("/api/state");
     if (response.status === 401) return signedOut();
     if (!response.ok) throw new Error(String(response.status));
-    state = await response.json();
+    everything = await response.json();
+    if (book === "demo" && !hasDemo()) { book = "live"; saveBook(); filters.account = bookAccount.live; }
+    state = bookState(book);
     server.ms = Math.round(performance.now() - began);
     server.pings = [...(server.pings || []), server.ms].slice(-20);
     server.lastOk = Date.now();
@@ -2589,9 +2658,10 @@ async function refresh() {
     renderServerLive();
     if (filters.account !== "all" && !state.accounts.some(a => accountKey(a) === filters.account)) {
       filters.account = "all";
-      localStorage.setItem("journal-account", "all");
+      if (book === "live") localStorage.setItem("journal-account", "all");
     }
     noticeClosedTrades();
+    renderBookSwitch();
     renderStatus();
     renderAccountSwitch();
     syncCurrencySwitch();
@@ -2698,7 +2768,7 @@ function watchTerminals() {
   const list = (watchData && watchData.terminals) || [];
   return list.filter((terminal) => {
     if (!terminal.connected) return false;
-    if (filters.account === "all") return true;
+    if (filters.account === "all") return Boolean(terminal.account) && state.accounts.some((account) => accountKey(account) === accountKey(terminal.account));
     return terminal.account ? accountKey(terminal.account) === filters.account : false;
   });
 }
@@ -3263,9 +3333,9 @@ function portPosition(symbol) {
   return port ? port.portfolio.positions.find((item) => item.symbol === symbol) || null : null;
 }
 // ---- MetaTrader accounts on the Portfolio page ----
-// Every account the journal sees (the account buttons do not apply here). US cent accounts count as dollars.
+// Every live account the journal sees (the account buttons do not apply here, and demo money is not wealth). US cent accounts count as dollars.
 function portAccounts() {
-  return (state.accounts || []).map((account) => {
+  return bookState("live").accounts.map((account) => {
     const code = String(account.currency || "USD").toUpperCase();
     const scale = code === "USC" ? 0.01 : 1;
     return {
@@ -3278,7 +3348,7 @@ function portAccounts() {
       balance: Number(account.balance || 0) * scale,
       equity: Number(account.equity || 0) * scale,
       floating: Number(account.profit || 0) * scale,
-      live: instancesFor(account).some((instance) => instance.connected),
+      live: instancesFor(account, everything.terminals).some((instance) => instance.connected),
     };
   });
 }
@@ -4259,6 +4329,10 @@ function bind() {
   });
   $("range").addEventListener("change", (event) => { filters.range = event.target.value; renderTable(); renderReview(); });
   $("status-filter").addEventListener("change", (event) => { filters.status = event.target.value; renderTable(); renderReview(); });
+  $("book-switch").addEventListener("click", (event) => {
+    const button = event.target.closest("button[data-book]");
+    if (button) setBook(button.dataset.book);
+  });
   $("account-switch").addEventListener("click", (event) => {
     const button = event.target.closest("button[data-account]");
     if (!button) return;
@@ -4598,9 +4672,10 @@ function bindBell() {
     const button = event.target.closest("[data-note]");
     if (!button) return;
     const item = bellItems.find((note) => String(note.id) === button.dataset.note);
-    const trade = item && state.trades.find((row) => (item.trades || []).includes(row.key));
+    const trade = item && everything.trades.find((row) => (item.trades || []).includes(row.key));
     openBell(false);
     if (!trade) return;
+    setBook(trade.demo ? "demo" : "live");
     filters.day = dayKey(trade.close_time);
     renderDashboard();
     selectTrade(trade.key);
@@ -4760,7 +4835,7 @@ function renderMe() {
 
 function accountChoices() {
   const known = new Map();
-  for (const account of (state && state.accounts) || []) known.set(Number(account.login), account.name ? `${account.login} · ${account.name}` : String(account.login));
+  for (const account of everything.accounts) known.set(Number(account.login), [account.login, account.name, account.demo ? "Demo" : ""].filter(Boolean).join(" · "));
   for (const user of userList) for (const login of user.accounts || []) if (!known.has(login)) known.set(login, String(login));
   return [...known.entries()].sort((a, b) => a[0] - b[0]);
 }
@@ -4926,7 +5001,7 @@ async function loadFriday(force) {
 }
 
 function fridayLive(item) {
-  const trade = state && state.trades.find((row) => row.status === "open" && Number(row.login) === Number(item.login) && Number(row.position_id) === Number(item.position_id));
+  const trade = everything.trades.find((row) => row.status === "open" && Number(row.login) === Number(item.login) && Number(row.position_id) === Number(item.position_id));
   return trade ? Number(trade.net) : Number(item.profit);
 }
 
@@ -4945,7 +5020,7 @@ function renderFriday() {
   // Overview card
   const card = $("friday-card");
   const pending = f.pending || [];
-  card.hidden = !pending.length;
+  card.hidden = !pending.length || book === "demo"; // the close-out leaves demo terminals alone
   if (!pending.length) { card.innerHTML = ""; return; }
   const rows = pending.map((item) => {
     const live = fridayLive(item);
@@ -5235,7 +5310,7 @@ function csvCell(value) {
   return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 function exportName() {
-  const scope = filters.account === "all" ? "all-accounts" : filters.account.split("@")[0];
+  const scope = filters.account === "all" ? (book === "demo" ? "all-demo-accounts" : "all-accounts") : filters.account.split("@")[0];
   return `trades-${scope}-${isoDate(new Date())}`;
 }
 function saveBlob(blob, name) {
@@ -5333,7 +5408,7 @@ function renderRiskCard() {
   const card = $("risk-card");
   if (!card) return;
   const rows = ((riskState && riskState.accounts) || [])
-    .filter((row) => row.daily_loss || row.drawdown_pct)
+    .filter((row) => Boolean(row.demo) === (book === "demo") && (row.daily_loss || row.drawdown_pct))
     .filter((row) => filters.account === "all" || String(filters.account).split("@")[0] === String(row.login));
   card.hidden = !rows.length;
   if (!rows.length) { setHtml(card, ""); return; }
@@ -5355,7 +5430,7 @@ function renderRiskSettings() {
   if (box.contains(document.activeElement) && document.activeElement.tagName === "INPUT") return; // don't wipe what is being typed
   const edit = riskState.can_edit;
   box.innerHTML = rows.map((row) => `<form class="risk-row" data-risk-login="${esc(row.login)}">
-    <div class="risk-row-head"><b>${esc(row.login)}</b>${row.name ? `<span>${esc(row.name)}</span>` : ""}<small>Today ${esc(amount("pnl", row.today, row.currency))} · open drawdown ${row.drawdown.toFixed(1)}%</small></div>
+    <div class="risk-row-head"><b>${esc(row.login)}</b>${row.demo ? `<em class="demo-tag">Demo</em>` : ""}${row.name ? `<span>${esc(row.name)}</span>` : ""}<small>Today ${esc(amount("pnl", row.today, row.currency))} · open drawdown ${row.drawdown.toFixed(1)}%</small></div>
     <label>Daily loss limit (${esc(row.currency)})<input name="daily_loss" type="number" inputmode="decimal" min="0" step="any" placeholder="Off" value="${row.daily_loss == null ? "" : esc(row.daily_loss)}" ${edit ? "" : "disabled"}/></label>
     <label>Open drawdown limit (%)<input name="drawdown_pct" type="number" inputmode="decimal" min="0" max="100" step="any" placeholder="Off" value="${row.drawdown_pct == null ? "" : esc(row.drawdown_pct)}" ${edit ? "" : "disabled"}/></label>
     ${edit ? `<button type="submit" class="btn filled">Save</button>` : ""}
@@ -5783,12 +5858,15 @@ function burstFrom(el, count, power) {
 // ---- a trade closes while you're watching: a note, and confetti when it won ----
 let closedSeen = null;
 function noticeClosedTrades() {
-  const done = state.trades.filter((trade) => trade.status === "closed" && trade.settled !== false);
+  const done = everything.trades.filter((trade) => trade.status === "closed" && trade.settled !== false);
   const before = closedSeen;
   closedSeen = new Set(done.map((trade) => trade.key));
   if (!before || fxLevel() === "off" || document.hidden) return;
   // Broker clocks can be hours off, so "just now" is generous. Older ones are history being loaded.
   const fresh = done.filter((trade) => !before.has(trade.key) && Math.abs(Date.now() / 1000 - trade.close_time) < 6 * 3600);
+  for (const demo of [false, true]) announceClosed(fresh.filter((trade) => Boolean(trade.demo) === demo), demo);
+}
+function announceClosed(fresh, demo) {
   if (!fresh.length) return;
   const one = fresh.length === 1 ? fresh[0] : null;
   const net = fresh.reduce((sum, trade) => sum + (Number(trade.net) || 0), 0);
@@ -5797,11 +5875,12 @@ function noticeClosedTrades() {
   toast.type = "button";
   toast.className = "toast";
   toast.dataset.tone = net > 0 ? "gain" : net < 0 ? "loss" : "";
-  toast.innerHTML = `<span>${one ? `${esc(one.symbol)} ${esc(one.side)} closed` : `${fresh.length} trades closed`}</span> ${mixed ? "" : `<b class="${tone(net)}">${esc(amount("trades", net, fresh[0].currency))}</b>`}`;
+  toast.innerHTML = `<span>${demo ? "Demo: " : ""}${one ? `${esc(one.symbol)} ${esc(one.side)} closed` : `${fresh.length} trades closed`}</span> ${mixed ? "" : `<b class="${tone(net)}">${esc(amount("trades", net, fresh[0].currency))}</b>`}`;
   $("toasts").appendChild(toast);
   const leave = () => { toast.classList.add("out"); setTimeout(() => toast.remove(), 300); };
   toast.addEventListener("click", () => {
     leave();
+    setBook(demo ? "demo" : "live");
     if (one) { filters.day = dayKey(one.close_time); renderDashboard(); selectTrade(one.key); }
     location.hash = "log";
   });
