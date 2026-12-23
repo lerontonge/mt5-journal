@@ -14,5 +14,5 @@ Start-Sleep -Seconds 45
 $log = Join-Path $root 'data\logs\mt5-weekend.log'
 if (Test-Path $log) { Get-Content $log -Tail 3 } else { Write-Host 'Nothing to do right now (no log yet).' }
 Write-Host ''
-Write-Host 'Done. MetaTrader closes Friday 4:50 PM and reopens Sunday 6:05 PM, New York time,'
+Write-Host 'Done. MetaTrader closes Friday 4:50 PM New York time and reopens Sunday 6:00 PM on this PC''s clock,'
 Write-Host 'whenever the Trading Journal is running.'

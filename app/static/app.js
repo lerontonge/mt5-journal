@@ -377,7 +377,7 @@ function renderStatus() {
 }
 
 // Gold trades from Sunday 6:00 PM to Friday 5:00 PM New York time (Windows and the browser handle daylight saving).
-// The weekend schedule closes MetaTrader at 4:50 PM Friday and reopens it at 6:05 PM Sunday; give it until 6:25 PM.
+// The weekend schedule closes MetaTrader at 4:50 PM Friday and reopens it at 6:00 PM Sunday on the PC's clock. Gold opens at 6:00 PM New York; allow until 6:25 PM.
 function goldMarketOpen(date = new Date()) {
   const ny = zonedParts(date, "America/New_York");
   const minutes = ny.hour * 60 + ny.minute;

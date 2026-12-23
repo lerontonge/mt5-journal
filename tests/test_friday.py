@@ -6,6 +6,8 @@ from types import SimpleNamespace as NS
 
 from app import trading
 from app.friday import FridayCloseout, ny_now
+from app.notify import render
+from app.weekend import until_next
 
 
 class FakeMT5:
@@ -107,3 +109,37 @@ def test_friday_flow(tmp_path):
     assert fc.keep_pending(lambda login: True)["pending"] == []
     assert "Approved close XAUUSD #22" in (tmp_path / "logs" / "friday.log").read_text()
     stop.set()
+
+
+def test_demo_terminals_are_left_out(tmp_path):
+    def snap(label, login):
+        return {"label": label, "connected": True, "updated_at": time.time(), "account": {"login": login}}
+
+    snaps = {"a": snap("MetaTrader 5_Demo_1", 1), "b": snap("MetaTrader 5_4", 2), "c": snap("MetaTrader 5_3", 3)}
+    assert FridayCloseout(tmp_path, lambda: snaps, None, None).terminals() == {2: "b", 3: "c"}
+
+
+def test_pending_orders_are_swept_before_the_terminals_close(tmp_path):
+    def at(hour, minute, day=4):
+        return datetime(2026, 12, day, hour, minute, tzinfo=timezone.utc).timestamp()  # New York is UTC-5
+
+    snaps = {"a": {"label": "MetaTrader 5_4", "connected": True, "updated_at": time.time(), "account": {"login": 2}}}
+    added = []
+    notes = NS(add=lambda kind, login, data: added.append(data) or 1)
+    fc = FridayCloseout(tmp_path, lambda: snaps, notes, None)
+    assert not fc.sweep_due(at(21, 46))  # off with the close-out
+    fc.set_config(True)
+    assert fc.sweep_due(at(21, 45)) and fc.sweep_due(at(21, 49))
+    assert not fc.sweep_due(at(21, 44)) and not fc.sweep_due(at(21, 50)) and not fc.sweep_due(at(21, 46, day=3))
+
+    fc.send = lambda terminal_id, action: {"error": None, "items": [{"ok": True}]} if action == "remove_orders" else 1 / 0
+    assert fc.sweep() == {"removed": 1, "errors": []} and not added
+    fc.send = lambda terminal_id, action: {"error": "AutoTrading disabled", "items": []}
+    fc.sweep()
+    fc.sweep()
+    assert len(added) == 1 and added[0]["sweep"]  # warned once, not on every pass
+    assert "AutoTrading disabled" in render({"id": 1, "ts": 0, "kind": "friday", "login": None, "data": added[0]}, {})["body"]
+
+
+def test_weekend_checks_land_on_ten_minute_marks():
+    assert until_next(1200.0) == 603 and until_next(1799.0) == 4

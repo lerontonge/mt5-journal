@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -37,10 +38,13 @@ LOG_DIR = DATA / "logs"
 QUOTES_DIR = DATA / "quotes"
 WATCHLIST_PATH = DATA / "watchlist.json"
 QUOTES_STALE_SECONDS = 15
-# A backup restored from Settings waits until now, before anything below opens the data.
-RESTORED = backup.apply_pending(DATA)
-
 log = logging.getLogger("journal")
+# A backup restored from Settings waits until now, before anything below opens the data.
+try:
+    RESTORED = backup.apply_pending(DATA)
+except (OSError, sqlite3.Error):
+    RESTORED = []  # start anyway; the backup stays ready and is tried again at the next start
+    log.exception("the backup could not be restored")
 
 app = FastAPI(title="Trading Journal")
 store = JournalStore(DATA / "journal.sqlite")
