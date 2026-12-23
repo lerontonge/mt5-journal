@@ -1,9 +1,8 @@
-# Closes the MetaTrader terminals for the weekend and opens the same ones again when the market reopens.
+# Closes the MetaTrader terminals for the weekend and opens the same ones again on Sunday evening.
 # Run every 10 minutes by the "MT5 weekend pause" scheduled task (see install-weekend-schedule.bat).
 #
-# Times follow New York, so US daylight saving is handled by Windows:
-#   closes Friday 4:50 PM New York (gold stops at 5:00 PM)
-#   opens  Sunday 6:05 PM New York (gold starts at 6:00 PM)
+#   closes Friday 4:50 PM New York (gold stops at 5:00 PM; Windows handles US daylight saving)
+#   opens  Sunday 6:00 PM on this PC's own clock
 # Only terminals this script closed are reopened. A terminal you open yourself on a weekend is closed
 # once at most, and a terminal you close yourself during the week is left alone.
 # A terminal in a folder with "demo" in its name is never touched.
@@ -20,12 +19,14 @@ function Write-Log([string]$text) {
 }
 
 try {
+    $here = Get-Date
     $ny   = [TimeZoneInfo]::ConvertTimeBySystemTimeZoneId([DateTime]::UtcNow, 'Eastern Standard Time')
     $mins = $ny.Hour * 60 + $ny.Minute
     $day  = $ny.DayOfWeek
     $weekend = ($day -eq [DayOfWeek]::Saturday) -or
                ($day -eq [DayOfWeek]::Friday -and $mins -ge (16 * 60 + 50)) -or
-               ($day -eq [DayOfWeek]::Sunday -and $mins -lt (18 * 60 + 5))
+               ($here.DayOfWeek -eq [DayOfWeek]::Sunday -and $here.Hour -lt 18) -or
+               ($day -eq [DayOfWeek]::Sunday -and $here.DayOfWeek -eq [DayOfWeek]::Saturday)
 
     $running = @(Get-CimInstance Win32_Process -Filter "name = 'terminal64.exe'" | Where-Object {
         $_.ExecutablePath -and (Split-Path (Split-Path $_.ExecutablePath) -Leaf) -notmatch 'demo' })
@@ -48,10 +49,10 @@ try {
     elseif (Test-Path $marker) {
         $open = @($running | ForEach-Object { $_.ExecutablePath.ToLower() })
         foreach ($path in @(Get-Content $marker | Where-Object { $_ })) {
-            if (-not (Test-Path $path)) { Write-Log "Market open: $path no longer exists"; continue }
+            if (-not (Test-Path $path)) { Write-Log "Sunday opening: $path no longer exists"; continue }
             if ($open -contains $path.ToLower()) { continue }
             Start-Process -FilePath $path -WorkingDirectory (Split-Path $path)
-            Write-Log ("Market open (New York {0:ddd HH:mm}): started {1}" -f $ny, $path)
+            Write-Log ("Sunday opening (New York {0:ddd HH:mm}): started {1}" -f $ny, $path)
             Start-Sleep -Seconds 5
         }
         Remove-Item -Path $marker -Force

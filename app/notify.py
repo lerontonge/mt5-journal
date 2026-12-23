@@ -363,6 +363,9 @@ def render(row: dict, user: dict) -> dict:
             if allowed(user, login) and (item.get("currency") or "USD") == currency
         ]
         body = f"{'Total balance' if len(mine) > 1 else 'Balance'} {balance_text(sum(mine), currency)}"
+    elif row["kind"] == "friday" and data.get("sweep"):
+        title = "Pending orders may still be open"
+        body = "The 4:45 PM check had problems: " + "; ".join((data.get("report") or {}).get("errors", [])[:3])
     elif row["kind"] == "friday":
         report = data.get("report") or {}
         parts = [f"{report.get('removed', 0)} pending order{'s' if report.get('removed', 0) != 1 else ''} deleted"]

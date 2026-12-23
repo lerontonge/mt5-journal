@@ -1,7 +1,7 @@
-"""Runs mt5-weekend.ps1 every ten minutes while the journal is running (Windows only).
+"""Runs mt5-weekend.ps1 every ten minutes (on the hour, ten past...) while the journal is running (Windows only).
 
-The script closes the MetaTrader terminals for the weekend and reopens them when the market reopens,
-using New York time so daylight saving is handled. The journal runs it because it is always on, which
+The script closes the MetaTrader terminals for the weekend and reopens them on Sunday evening
+(see the script for the times). The journal runs it because it is always on, which
 avoids Windows Task Scheduler (blocked on some work PCs).
 """
 
@@ -11,10 +11,16 @@ import logging
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 
 INTERVAL = 600
 FIRST_RUN_DELAY = 30
+
+
+def until_next(now: float) -> float:
+    """Seconds to the next ten-minute mark, so the terminals close at 4:50 PM and open at 6:00 PM sharp."""
+    return INTERVAL - now % INTERVAL + 3
 
 
 def start(root: Path) -> threading.Thread | None:
@@ -35,7 +41,7 @@ def start(root: Path) -> threading.Thread | None:
                 )
             except Exception as error:  # noqa: BLE001 - the schedule must never stop the journal
                 logging.warning("weekend schedule: %s", error)
-            if stop.wait(INTERVAL):
+            if stop.wait(until_next(time.time())):
                 return
 
     thread = threading.Thread(target=loop, name="mt5-weekend", daemon=True)

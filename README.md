@@ -46,7 +46,7 @@ Nothing leaves your computer except the price lookups for your investments. Pass
 - **By tag** and **by rating:** your own tags (breakout, news, mistake…) and star ratings, compared by profit and win rate.
 
 ### Weekend pause for your bots
-- MetaTrader closes on **Friday 4:50 PM New York time** and reopens on **Sunday 6:05 PM New York time**. US daylight saving is handled automatically.
+- MetaTrader closes on **Friday 4:50 PM New York time** and reopens on **Sunday 6:00 PM on this PC's own clock**. US daylight saving is handled automatically for the Friday time.
 - Only the terminals it closed are reopened, with their charts, bots and AutoTrading setting as you left them.
 - A terminal in a folder with "demo" in its name (such as `MetaTrader 5_Demo_1`) is left out of the weekend pause and the Friday close-out.
 - Open positions stay open at the broker over the weekend. Close them yourself first if you don't want to hold them.
@@ -99,6 +99,7 @@ Nothing leaves your computer except the price lookups for your investments. Pass
   1. every **pending order is deleted**;
   2. every open trade **in profit** (profit + swap) is **closed**;
   3. trades **in a loss stay open** and appear on Dashboard with **Close** / **Keep open** buttons; nothing is closed at a loss without your OK.
+- From **4:45 PM New York** until MetaTrader closes at 4:50 PM, any **pending order** still there or newly placed is deleted as well. You are notified if one can't be deleted.
 - You get a notification (bell, Telegram or ntfy) with what was done. Each run and each decision is logged in `data/logs/friday.log`.
 - MetaTrader only accepts these orders while its **Algo Trading** button is on. If the Journal wasn't running at the chosen time, it still runs until 5:00 PM New York.
 

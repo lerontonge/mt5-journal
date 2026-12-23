@@ -6,6 +6,9 @@ the terminals), for every trading account:
   2. every open position that is in profit (profit + swap) is closed;
   3. positions in a loss are left open and listed for your approval - close them from the Journal, or keep them.
 
+From 4:45 PM until the terminals close at 4:50 PM, every pending order placed since then is deleted too (bots may
+add new ones after the close-out).
+
 Terminals in a folder with "demo" in its name are left alone.
 
 Off until you switch it on in Settings. Each run is reported in the bell, by Telegram/ntfy if you use them, and
@@ -29,6 +32,7 @@ log = logging.getLogger("journal.friday")
 CHECK_EVERY = 20
 RESULT_WAIT = 45  # seconds to wait for a worker to run a command
 LATEST_START = (17, 0)  # if the Journal wasn't running at the chosen time, still run until 5:00 PM New York
+SWEEP_FROM, SWEEP_UNTIL = (16, 45), (16, 50)  # New York: pending orders are deleted again until the terminals close
 TIME = re.compile(r"^([01]?\d|2[0-3]):([0-5]\d)$")
 
 
@@ -59,6 +63,7 @@ class FridayCloseout:
         self.clock = clock
         self.wait = wait
         self._lock = threading.Lock()
+        self._sweep_warned = None
         self._stop = threading.Event()
 
     # --- settings and state --------------------------------------------------------------------
@@ -165,6 +170,31 @@ class FridayCloseout:
         latest = ny.replace(hour=LATEST_START[0], minute=LATEST_START[1], second=0, microsecond=0)
         return start <= ny < latest and self.state().get("last_run") != ny.strftime("%Y-%m-%d")
 
+    def sweep_due(self, now: float | None = None) -> bool:
+        ny = ny_now(now)
+        return self.config()["enabled"] and ny.weekday() == 4 and SWEEP_FROM <= (ny.hour, ny.minute) < SWEEP_UNTIL
+
+    def sweep(self) -> dict:
+        """Delete every pending order on every account. Runs on each pass until the terminals close."""
+        with self._lock:
+            removed, errors = 0, []
+            for login, terminal_id in sorted(self.terminals().items()):
+                result = self.send(terminal_id, "remove_orders")
+                if result.get("error"):
+                    errors.append(f"{login}: {result['error']}")
+                for item in result.get("items") or []:
+                    if item.get("ok"):
+                        removed += 1
+                    else:
+                        errors.append(f"{login}: {item.get('symbol', '')} #{item.get('ticket')}: {item.get('error')}")
+            if removed or errors:
+                self._log(f"Pending-order check: {removed} orders deleted" + (f"; problems: {'; '.join(errors)}" if errors else ""))
+            today = ny_now(self.clock()).strftime("%Y-%m-%d")
+            if errors and self._sweep_warned != today:  # tell you once, while there is still time to delete them
+                self._sweep_warned = today
+                self._announce({"removed": removed, "errors": errors}, [], sweep=True)
+            return {"removed": removed, "errors": errors}
+
     def run(self, manual: bool = False) -> dict:
         with self._lock:
             ny = ny_now(self.clock())
@@ -217,9 +247,9 @@ class FridayCloseout:
             })
         return [p for p in out if p["ticket"] and p["profit"] <= 0]
 
-    def _announce(self, report: dict, pending: list[dict]) -> None:
+    def _announce(self, report: dict, pending: list[dict], **extra) -> None:
         try:
-            note_id = self.notes.add("friday", None, {"report": report, "pending": len(pending), "currency": "USD"})
+            note_id = self.notes.add("friday", None, {"report": report, "pending": len(pending), "currency": "USD", **extra})
             if self.watcher is not None:
                 self.watcher.push(note_id)
         except Exception:  # noqa: BLE001
@@ -271,6 +301,8 @@ class FridayCloseout:
             try:
                 if self.due():
                     self.run()
+                elif self.sweep_due():
+                    self.sweep()
                 elif ny_now(self.clock()).weekday() in (5, 6, 0) and self.state().get("pending"):
                     # The weekend is over or the terminals are closed: old approvals no longer apply.
                     if ny_now(self.clock()).weekday() == 0:
