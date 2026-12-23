@@ -48,6 +48,7 @@ Nothing leaves your computer except the price lookups for your investments. Pass
 ### Weekend pause for your bots
 - MetaTrader closes on **Friday 4:50 PM New York time** and reopens on **Sunday 6:05 PM New York time**. US daylight saving is handled automatically.
 - Only the terminals it closed are reopened, with their charts, bots and AutoTrading setting as you left them.
+- A terminal in a folder with "demo" in its name (such as `MetaTrader 5_Demo_1`) is left out of the weekend pause and the Friday close-out.
 - Open positions stay open at the broker over the weekend. Close them yourself first if you don't want to hold them.
 - If a terminal that was live before is offline while the market is open, the header turns red: *MetaTrader offline: 75099405*.
 - Activity is logged to `data/logs/mt5-weekend.log`.

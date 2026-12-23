@@ -107,3 +107,11 @@ def test_friday_flow(tmp_path):
     assert fc.keep_pending(lambda login: True)["pending"] == []
     assert "Approved close XAUUSD #22" in (tmp_path / "logs" / "friday.log").read_text()
     stop.set()
+
+
+def test_demo_terminals_are_left_out(tmp_path):
+    def snap(label, login):
+        return {"label": label, "connected": True, "updated_at": time.time(), "account": {"login": login}}
+
+    snaps = {"a": snap("MetaTrader 5_Demo_1", 1), "b": snap("MetaTrader 5_4", 2), "c": snap("MetaTrader 5_3", 3)}
+    assert FridayCloseout(tmp_path, lambda: snaps, None, None).terminals() == {2: "b", 3: "c"}

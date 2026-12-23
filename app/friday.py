@@ -6,6 +6,8 @@ the terminals), for every trading account:
   2. every open position that is in profit (profit + swap) is closed;
   3. positions in a loss are left open and listed for your approval - close them from the Journal, or keep them.
 
+Terminals in a folder with "demo" in its name are left alone.
+
 Off until you switch it on in Settings. Each run is reported in the bell, by Telegram/ntfy if you use them, and
 in data/logs/friday.log.
 """
@@ -112,6 +114,8 @@ class FridayCloseout:
         """One connected terminal per account (two terminals logged into the same account act once)."""
         chosen: dict[int, str] = {}
         for terminal_id, snap in sorted(self.snapshots_fn().items()):
+            if "demo" in str(snap.get("label") or "").lower():
+                continue  # the label is the terminal's folder name
             account = snap.get("account") or {}
             fresh = self.clock() - float(snap.get("updated_at") or 0) < 30
             if snap.get("connected") and fresh and account.get("login") and int(account["login"]) not in chosen:

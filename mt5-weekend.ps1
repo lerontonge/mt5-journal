@@ -6,6 +6,7 @@
 #   opens  Sunday 6:05 PM New York (gold starts at 6:00 PM)
 # Only terminals this script closed are reopened. A terminal you open yourself on a weekend is closed
 # once at most, and a terminal you close yourself during the week is left alone.
+# A terminal in a folder with "demo" in its name is never touched.
 
 $ErrorActionPreference = 'Stop'
 $root   = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -26,7 +27,8 @@ try {
                ($day -eq [DayOfWeek]::Friday -and $mins -ge (16 * 60 + 50)) -or
                ($day -eq [DayOfWeek]::Sunday -and $mins -lt (18 * 60 + 5))
 
-    $running = @(Get-CimInstance Win32_Process -Filter "name = 'terminal64.exe'" | Where-Object { $_.ExecutablePath })
+    $running = @(Get-CimInstance Win32_Process -Filter "name = 'terminal64.exe'" | Where-Object {
+        $_.ExecutablePath -and (Split-Path (Split-Path $_.ExecutablePath) -Leaf) -notmatch 'demo' })
 
     if ($weekend) {
         if ($running.Count -eq 0) { return }
