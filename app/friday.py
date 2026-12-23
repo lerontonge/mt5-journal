@@ -26,6 +26,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from app.book import demo_folder
 from app.trading import COMMAND_MAX_AGE
 
 log = logging.getLogger("journal.friday")
@@ -119,7 +120,7 @@ class FridayCloseout:
         """One connected terminal per account (two terminals logged into the same account act once)."""
         chosen: dict[int, str] = {}
         for terminal_id, snap in sorted(self.snapshots_fn().items()):
-            if "demo" in str(snap.get("label") or "").lower():
+            if demo_folder(snap.get("label")):
                 continue  # the label is the terminal's folder name
             account = snap.get("account") or {}
             fresh = self.clock() - float(snap.get("updated_at") or 0) < 30

@@ -24,6 +24,21 @@ REASONS = {
 
 CASH_TYPES = {2, 3, 4, 5, 6, 12, 15, 16, 17}
 
+TRADE_MODE_REAL = 2  # MetaTrader's account_info().trade_mode: 0 demo, 1 contest, 2 real
+
+
+def demo_folder(label) -> bool:
+    """A terminal in a folder with "demo" in its name (the label is the folder name)."""
+    return "demo" in str(label or "").lower()
+
+
+def is_demo(account: dict, labels: list[str]) -> bool:
+    """Practice money? MetaTrader says so itself; copies saved before that was recorded go by the folder name."""
+    mode = account.get("trade_mode")
+    if mode is not None:
+        return int(mode) != TRADE_MODE_REAL
+    return bool(labels) and all(demo_folder(label) for label in labels)
+
 
 def build_state(terminals: list[dict], snapshots: dict[str, dict], notes: dict[str, dict], now: float, archive=None) -> dict:
     terminal_rows = []
@@ -71,21 +86,33 @@ def build_state(terminals: list[dict], snapshots: dict[str, dict], notes: dict[s
         # Saved copies keep closed terminals' accounts and history on screen (marked live: False).
         by_account = archive.sync(by_account)
 
+    # A closed terminal belongs with the account it last had; one that never logged in goes by its folder name.
+    demo_by_label = {}
+    for bundle in sorted(by_account.values(), key=lambda item: float(item.get("updated_at") or 0)):
+        for label in bundle["terminals"]:
+            demo_by_label[label] = is_demo(bundle["account"], bundle["terminals"])
+    for row in terminal_rows:
+        account = row["account"]
+        row["demo"] = is_demo(account, [row["label"]]) if account else demo_by_label.get(row["label"], demo_folder(row["label"]))
+
     accounts = []
     trades = []
     for (login, server), bundle in sorted(by_account.items(), key=lambda item: item[0]):
         account = bundle["account"]
+        demo = is_demo(account, bundle["terminals"])
         built, cashflows = group_account(account, bundle["deals"], bundle["positions"])
         for trade in built:
             journal = notes.get(trade["key"]) or {}
             trade["note"] = journal.get("note") or ""
             trade["tags"] = list(journal.get("tags") or [])
             trade["rating"] = journal.get("rating")
+            trade["demo"] = demo
             trades.append(trade)
         accounts.append(
             {
                 "login": login,
                 "server": server,
+                "demo": demo,
                 "name": account.get("name") or "",
                 "company": account.get("company") or "",
                 "currency": account.get("currency") or "",

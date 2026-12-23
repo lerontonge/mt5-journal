@@ -2436,3 +2436,18 @@ html:not([data-theme="amoled"]) button.day .p.loss { color: color-mix(in srgb, v
 @media (prefers-reduced-motion: reduce) {
   .toast, .greet-splash .ltr, #pages .nav-ic svg { animation: none !important; }
 }
+
+/* --- Live and demo: two separate books --------------------------------------------------------------- */
+#book-switch[hidden], .demo-note[hidden] { display: none; }
+html[data-book="demo"] #book-switch .switch-btn.on { background: var(--growth); color: var(--bg); box-shadow: none; }
+.demo-note {
+  margin: 12px 0 0;
+  padding: 10px 16px;
+  border: 1px dashed color-mix(in srgb, var(--growth) 60%, var(--line));
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--growth) 10%, var(--paper));
+  color: var(--ink);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.demo-tag { font-style: normal; font-size: 12px; font-weight: 700; color: var(--growth); }

@@ -356,13 +356,18 @@ def render(row: dict, user: dict) -> dict:
             title = f"{len(trades)} trades closed {money(net, currency)}"
             if len(symbols) <= 3:
                 title += f" · {', '.join(symbols)}"
+        if data.get("demo"):
+            title = f"Demo: {title}"
         balances = data.get("balances") or {}
         mine = [
             float(item.get("balance") or 0)
             for login, item in balances.items()
             if allowed(user, login) and (item.get("currency") or "USD") == currency
         ]
-        body = f"{'Total balance' if len(mine) > 1 else 'Balance'} {balance_text(sum(mine), currency)}"
+        word = "Total balance" if len(mine) > 1 else "Balance"
+        if data.get("demo"):
+            word = f"Demo {word.lower()}"
+        body = f"{word} {balance_text(sum(mine), currency)}"
     elif row["kind"] == "friday" and data.get("sweep"):
         title = "Pending orders may still be open"
         body = "The 4:45 PM check had problems: " + "; ".join((data.get("report") or {}).get("errors", [])[:3])
@@ -502,17 +507,23 @@ class Watcher:
         if not fresh and len(self._seen) <= len(closed) + 2000:
             return []
         self._save_seen()
-        balances = {
-            str(a["login"]): {"balance": a.get("balance"), "currency": a.get("currency") or "USD"}
-            for a in state.get("accounts") or []
-        }
+        accounts = state.get("accounts") or []
+        demo_logins = {int(a["login"]) for a in accounts if a.get("demo")}
         ids = []
         for login, trades in sorted(fresh.items()):
             trades.sort(key=lambda t: t.get("close_time") or 0)
             net = round(sum(float(t.get("net") or 0) for t in trades), 2)
+            demo = login in demo_logins
+            # The message ends with a total balance: live accounts add up with live ones, demo with demo.
+            balances = {
+                str(a["login"]): {"balance": a.get("balance"), "currency": a.get("currency") or "USD"}
+                for a in accounts
+                if bool(a.get("demo")) == demo
+            }
             data = {
                 "currency": trades[0].get("currency") or "USD",
                 "net": net,
+                "demo": demo,
                 "balances": balances,
                 "trades": [
                     {

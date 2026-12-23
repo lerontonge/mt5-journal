@@ -45,6 +45,12 @@ Nothing leaves your computer except the price lookups for your investments. Pass
 - A short warning appears when a pattern stands out, such as holding losers much longer than winners.
 - **By tag** and **by rating:** your own tags (breakout, news, mistake…) and star ratings, compared by profit and win rate.
 
+### Demo accounts
+- Demo accounts have their **own dashboard**: when there is one, a **Live / Demo** switch appears at the top. Demo shows the same pages (Dashboard, Trades, Watchlist, Insights) for demo accounts only.
+- They are never part of a live figure: not in *All accounts*, charts, Insights, exports, the Portfolio's net worth, the total balance in notifications, or the daily and weekly reports.
+- Closed-trade notifications and risk alerts for a demo account say *Demo*.
+- The Journal opens on Live. MetaTrader itself says whether an account is a demo; until one has logged in, a terminal in a folder with "demo" in its name counts as demo.
+
 ### Weekend pause for your bots
 - MetaTrader closes on **Friday 4:50 PM New York time** and reopens on **Sunday 6:00 PM on this PC's own clock**. US daylight saving is handled automatically for the Friday time.
 - Only the terminals it closed are reopened, with their charts, bots and AutoTrading setting as you left them.

@@ -263,7 +263,7 @@
     </script>
     <link
       rel="stylesheet"
-      href="/styles.css?v=60"
+      href="/styles.css?v=61"
     />
   </head>
   <body>
@@ -428,6 +428,30 @@
         </div>
         <div class="header-side">
           <div
+            id="book-switch"
+            class="switch book-switch"
+            role="group"
+            aria-label="Live or demo accounts"
+            hidden
+          >
+            <button
+              type="button"
+              class="switch-btn"
+              data-book="live"
+              aria-pressed="true"
+            >
+              Live
+            </button>
+            <button
+              type="button"
+              class="switch-btn"
+              data-book="demo"
+              aria-pressed="false"
+            >
+              Demo
+            </button>
+          </div>
+          <div
             id="account-switch"
             class="switch"
             role="group"
@@ -514,6 +538,12 @@
         ></a>
         </div>
       </header>
+      <p
+        id="demo-note"
+        class="demo-note"
+        role="status"
+        hidden
+      ></p>
 
       <div id="page-overview">
         <div class="page-bar">
@@ -2813,6 +2843,6 @@
       class="toasts"
       role="status"
     ></div>
-    <script src="/app.js?v=68"></script>
+    <script src="/app.js?v=69"></script>
   </body>
 </html>
