@@ -1,5 +1,6 @@
 import io
 import json
+import sqlite3
 import zipfile
 
 import pytest
@@ -62,6 +63,45 @@ def test_restore_waits_for_the_next_start_and_saves_the_current_data(tmp_path):
     backup.stage(data, saved.read_bytes())
     backup.apply_pending(data)
     assert set(JournalStore(data / "journal.sqlite").all_notes()) == {"1:5", "1:6"}
+
+
+def test_restore_works_while_another_program_has_the_database_open(tmp_path):
+    data = make_data(tmp_path)
+    blob = backup.make(data)
+    other = sqlite3.connect(data / "journal.sqlite")
+    other.execute("INSERT INTO notes VALUES ('1:6', 'later', '[]', NULL, '')")
+    other.commit()
+    backup.stage(data, blob)
+    assert "journal.sqlite" in backup.apply_pending(data)
+    assert other.execute("SELECT trade_key FROM notes").fetchall() == [("1:5",)]
+    other.close()
+
+
+def test_restore_gives_up_cleanly_when_the_database_stays_locked(tmp_path, monkeypatch):
+    monkeypatch.setattr(backup, "LOCK_WAIT", 0.5)
+    data = make_data(tmp_path)
+    blob = backup.make(data)
+    (data / "risk.json").write_text("{}")
+    backup.stage(data, blob)
+    other = sqlite3.connect(data / "journal.sqlite")
+    other.execute("BEGIN EXCLUSIVE")
+    with pytest.raises((TimeoutError, sqlite3.OperationalError)):
+        backup.apply_pending(data)
+    assert (data / "risk.json").read_text() == "{}" and backup.pending(data)  # nothing changed, still waiting
+    other.rollback()
+    assert len(backup.apply_pending(data)) == 5  # works at the next start
+    other.close()
+
+
+def test_restore_replaces_a_damaged_database(tmp_path):
+    data = make_data(tmp_path)
+    blob = backup.make(data)
+    fresh = tmp_path / "new"
+    fresh.mkdir()
+    backup.stage(fresh, blob)
+    (fresh / "journal.sqlite").write_bytes(b"not a database" * 100)
+    backup.apply_pending(fresh)
+    assert set(JournalStore(fresh / "journal.sqlite").all_notes()) == {"1:5"}
 
 
 def zipped(files):

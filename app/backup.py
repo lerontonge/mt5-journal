@@ -41,6 +41,7 @@ _IN_FOLDER = re.compile(r"^(?:settings|archive)/[A-Za-z0-9@_-][A-Za-z0-9@._-]{0,
 MAX_TOTAL = 1024 * 1024 * 1024  # 1 GB unpacked
 PENDING = "restore-pending"
 READY = "READY"
+LOCK_WAIT = 10  # seconds to wait for another program that is using a file
 
 
 def allowed_name(name: str) -> bool:
@@ -173,13 +174,55 @@ def cancel(data: Path) -> None:
         shutil.rmtree(data / PENDING)
 
 
+def _replace(path: Path, target: Path) -> None:
+    """Swap a file in. Windows refuses while another program has the old one open, so try for a few seconds."""
+    temp = target.with_name(target.name + ".restoring")
+    shutil.copyfile(path, temp)
+    deadline = time.monotonic() + LOCK_WAIT
+    while True:
+        try:
+            temp.replace(target)
+            return
+        except PermissionError:
+            if time.monotonic() >= deadline:
+                temp.unlink(missing_ok=True)
+                raise
+            time.sleep(0.25)
+
+
+def _restore_database(path: Path, target: Path) -> None:
+    """Write the backup into the database through SQLite, which works even while something else has it open."""
+    deadline = time.monotonic() + LOCK_WAIT
+
+    def progress(status: int, remaining: int, total: int) -> None:
+        if status in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED) and time.monotonic() >= deadline:
+            raise TimeoutError("The database is in use by another program")
+
+    source = sqlite3.connect(path)
+    database = sqlite3.connect(target, timeout=1)
+    try:
+        source.backup(database, progress=progress)
+        return
+    except sqlite3.OperationalError:
+        raise
+    except sqlite3.DatabaseError:
+        pass  # the current file is damaged: swap it for the backup below
+    finally:
+        database.close()
+        source.close()
+    for extra in ("-wal", "-shm", "-journal"):
+        target.with_name(target.name + extra).unlink(missing_ok=True)
+    _replace(path, target)
+
+
 def apply_pending(data: Path) -> list[str]:
     """At start-up, before anything opens the data: put a staged backup in place."""
     folder = data / PENDING
     if not (folder / READY).is_file():
         return []
     done = []
-    for path in sorted(folder.rglob("*")):
+    # The database goes first: it is the one that can be in use, and then nothing else has been changed yet.
+    for path in sorted(folder.rglob("*"), key=lambda path: (path.name != DATABASE, path)):
         if not path.is_file() or path.name == READY:
             continue
         name = path.relative_to(folder).as_posix()
@@ -188,13 +231,9 @@ def apply_pending(data: Path) -> list[str]:
         target = data / name
         target.parent.mkdir(parents=True, exist_ok=True)
         if name == DATABASE:
-            for extra in ("-wal", "-shm", "-journal"):
-                leftover = data / (DATABASE + extra)
-                if leftover.exists():
-                    leftover.unlink()
-        temp = target.with_name(target.name + ".restoring")
-        shutil.copyfile(path, temp)
-        temp.replace(target)
+            _restore_database(path, target)
+        else:
+            _replace(path, target)
         done.append(name)
     shutil.rmtree(folder)
     return done
