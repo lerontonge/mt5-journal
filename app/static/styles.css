@@ -988,7 +988,7 @@ html[data-theme="amoled"] .w-star.on svg { filter: drop-shadow(0 0 4px var(--bra
 .port-open { padding: 8px 18px; border-radius: 999px; }
 .port-open:disabled { opacity: 0.45; cursor: default; filter: none; }
 .port-panel {
-  --pcols: minmax(120px, 1.5fr) minmax(80px, 1fr) minmax(70px, 0.9fr) minmax(100px, 1.2fr) minmax(80px, 1fr) minmax(90px, 1fr) minmax(70px, 0.8fr) 168px;
+  --pcols: minmax(104px, 1.5fr) minmax(80px, 1fr) minmax(60px, 0.9fr) minmax(94px, 1.2fr) minmax(80px, 1fr) minmax(90px, 1fr) minmax(70px, 0.8fr) 146px;
   --tcols: 118px 56px minmax(90px, 1fr) minmax(90px, 1fr) minmax(80px, 1fr) 70px minmax(90px, 1fr) minmax(80px, 1fr) 138px;
   margin-top: 14px; padding: 15px 16px; background: var(--paper); border: 1px solid var(--line); border-radius: 14px; min-width: 0;
 }
@@ -1044,6 +1044,9 @@ button.link-btn:hover { filter: none; }
 .port-summary { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
 .port-summary[data-cards="6"] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .port-summary[data-cards="6"] .metric:first-child { border-color: color-mix(in srgb, var(--brass) 45%, var(--line)); }
+.port-summary[data-cash="1"] .metric:first-child { grid-column: 1 / -1; }
+.port-summary[data-cash="1"] .metric:last-child { grid-column: auto; }
+.port-row .p-blank { color: var(--muted); }
 .port-trading { margin-top: 18px; }
 .port-acct-cols, .port-acct { display: grid; grid-template-columns: minmax(160px, 2fr) repeat(3, minmax(90px, 1fr)); gap: 10px; align-items: center; }
 .port-acct-cols { padding: 0 12px 6px; color: var(--muted); font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; }
@@ -1072,6 +1075,8 @@ button.link-btn:hover { filter: none; }
 .port-legend { display: flex; gap: 14px; color: var(--muted); font-size: 12px; }
 .port-legend span { display: inline-flex; align-items: center; gap: 6px; }
 .port-legend i { display: inline-block; width: 16px; height: 0; border-top: 3px solid var(--growth); border-radius: 2px; }
+.port-legend span[hidden] { display: none; }
+.port-legend i.lg-cash { height: 10px; border-top: 0; background: color-mix(in srgb, var(--brass) 45%, transparent); }
 .port-legend i.lg-cost { border-top: 2px dashed var(--muted); }
 .port-chart { width: 100%; min-height: 60px; }
 .port-chart svg { display: block; width: 100%; max-width: 100%; cursor: crosshair; touch-action: pan-y; }
@@ -1140,6 +1145,14 @@ html[data-theme="amoled"] .port-summary .metric strong.loss, html[data-theme="am
 html[data-theme="amoled"] .side-pill[data-side="buy"] { box-shadow: 0 0 8px color-mix(in srgb, var(--gain) 35%, transparent); }
 html[data-theme="amoled"] .side-pill[data-side="sell"] { box-shadow: 0 0 8px color-mix(in srgb, var(--loss) 35%, transparent); }
 
+/* Desktop: the row buttons have to fit their own column, or they cover the Share bar */
+@media (min-width: 1001px) {
+  .port-row .p-act button.ghost { min-height: 32px; padding: 4px 9px; white-space: nowrap; }
+  .port-cash[data-editing="1"] .p-price { grid-column: span 3; }
+  .port-row.port-cash[data-editing="1"] > .p-share { text-align: left; }
+  .port-cash[data-editing="1"] .p-price-line input { flex: 0 1 160px; }
+}
+
 /* Tablet and phone: every row becomes a card */
 @media (max-width: 1000px) {
   .port-head { flex-direction: column; align-items: stretch; }
@@ -1160,6 +1173,7 @@ html[data-theme="amoled"] .side-pill[data-side="sell"] { box-shadow: 0 0 8px col
   }
   .port-row:hover, .port-tx-row:hover { background: var(--paper-2); }
   .port-row { align-items: start; }
+  .port-row .p-blank { display: none; }
   .port-cols span, .port-row > div, .port-tx-row > div { text-align: left !important; }
   .port-row > div[data-label]::before, .port-tx-row > div[data-label]::before {
     content: attr(data-label); display: block; margin-bottom: 1px; color: var(--muted); font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; font-weight: 400;

@@ -3263,6 +3263,8 @@ let portForm = null;        // null while the form is closed, else { id } (id is
 let portSide = "buy";
 let portPriceEdit = "";     // symbol whose price is being typed
 let portFocusPrice = false;
+let portCashEdit = false;   // the cash balance is being typed
+let portFocusCash = false;
 let portArm = 0;            // transaction waiting for a second press on Delete
 let portArmTimer = 0;
 let portNoteTimer = 0;
@@ -3375,7 +3377,7 @@ function portActiveCurrency() {
   return port && port.portfolio.totals.length ? port.portfolio.totals[0].currency : list[0];
 }
 function portEmptyTotal(currency) {
-  return { currency, value: 0, cost: 0, realized: 0, fees: 0, count: 0, unrealized: 0, unrealized_pct: null };
+  return { currency, value: 0, cash: 0, cost: 0, realized: 0, fees: 0, count: 0, unrealized: 0, unrealized_pct: null };
 }
 
 let portTradingStamp = "";
@@ -3567,9 +3569,14 @@ function drawPortChart() {
   const masked = isHidden("portfolio");
   const width = Math.max(280, Math.round(box.clientWidth) || 640);
   const height = width < 520 ? 210 : 260;
-  const values = series.map((point) => point.value * k);
+  // The line is everything you have: holdings plus cash. The band under it is the cash part.
+  const cash = series.map((point) => (point.cash || 0) * k);
+  const values = series.map((point, i) => point.value * k + cash[i]);
   const costs = series.map((point) => point.cost * k);
-  const scale = portTicks(Math.min(...values, ...costs), Math.max(...values, ...costs));
+  const hasCash = cash.some((value) => value >= 0.005);
+  $("port-legend-cash").hidden = !hasCash;
+  const floor = hasCash ? series.map((point) => point.value * k) : [];
+  const scale = portTicks(Math.min(...values, ...costs, ...floor), Math.max(...values, ...costs));
   const digits = portDecimals(scale.step);
   const labels = scale.ticks.map((tick) => tick.toLocaleString(undefined, { minimumFractionDigits: digits, maximumFractionDigits: digits }));
   const padL = masked ? 10 : Math.max(...labels.map((text) => text.length)) * 6.6 + 16;
@@ -3587,17 +3594,28 @@ function drawPortChart() {
     const anchor = i === 0 ? "start" : i === 4 ? "end" : "middle";
     return `<text x="${x(t).toFixed(1)}" y="${height - 7}" text-anchor="${anchor}" fill="${ink.muted}" font-size="10">${esc(portAxisDate(t, spanDays))}</text>`;
   }).join("");
-  const line = series.map((point, i) => `${i ? "L" : "M"}${x(point.t).toFixed(1)},${y(point.value * k).toFixed(1)}`).join(" ");
+  const line = series.map((point, i) => `${i ? "L" : "M"}${x(point.t).toFixed(1)},${y(values[i]).toFixed(1)}`).join(" ");
+  // Cash changes at once when you trade, so the bottom of the band steps instead of sloping.
+  let band = "";
+  if (hasCash) {
+    const bottom = [];
+    series.forEach((point, i) => {
+      const at = x(point.t).toFixed(1);
+      if (i && Math.abs(cash[i] - cash[i - 1]) >= 0.005) bottom.push(`${at},${y(Math.max(scale.min, values[i] - cash[i - 1])).toFixed(1)}`);
+      bottom.push(`${at},${y(values[i] - cash[i]).toFixed(1)}`);
+    });
+    band = `<path class="area" d="${line} L${bottom.reverse().join(" L")} Z" fill="${ink.accent}" opacity="0.28"></path>`;
+  }
   const area = `${line} L${x(t1).toFixed(1)},${(height - padB).toFixed(1)} L${x(t0).toFixed(1)},${(height - padB).toFixed(1)} Z`;
   let cost = `M${x(t0).toFixed(1)},${y(series[0].cost * k).toFixed(1)}`;
   for (let i = 1; i < series.length; i++) cost += ` H${x(series[i].t).toFixed(1)} V${y(series[i].cost * k).toFixed(1)}`;
-  const last = series[series.length - 1];
   box.innerHTML = `<svg class="chart port-svg" viewBox="0 0 ${width} ${height}" width="100%" height="${height}" role="img" aria-label="Portfolio value over time">
     ${grid}${yText}${xText}
     <path class="area" d="${area}" fill="${ink.growth}" opacity="0.12"></path>
+    ${band}
     <path class="area" d="${cost}" fill="none" stroke="${ink.muted}" stroke-width="1.6" stroke-dasharray="5 4" stroke-linejoin="round"></path>
     <path class="p-line line" pathLength="1" d="${line}" fill="none" stroke="${ink.growth}" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"></path>
-    <circle class="end" cx="${x(t1).toFixed(1)}" cy="${y(last.value * k).toFixed(1)}" r="3.5" fill="${ink.growth}"></circle>
+    <circle class="end" cx="${x(t1).toFixed(1)}" cy="${y(values[values.length - 1]).toFixed(1)}" r="3.5" fill="${ink.growth}"></circle>
     <line id="port-guide" visibility="hidden" stroke="${ink.accent}" stroke-width="1" y1="${padT}" y2="${height - padB}"></line>
     <circle id="port-dot" visibility="hidden" r="4.5" fill="${ink.growth}" stroke="${ink.accent}" stroke-width="1.5"></circle>
   </svg>`;
@@ -3640,12 +3658,12 @@ function onPortMove(event) {
   guide.setAttribute("x2", px.toFixed(1));
   guide.setAttribute("visibility", "visible");
   dot.setAttribute("cx", px.toFixed(1));
-  dot.setAttribute("cy", model.y(point.value * model.k).toFixed(1));
+  dot.setAttribute("cy", model.y((point.value + (point.cash || 0)) * model.k).toFixed(1));
   dot.setAttribute("visibility", "visible");
   const gain = point.value - point.cost;
   const pct = point.cost > 1e-9 ? (gain / point.cost) * 100 : null;
   tip.hidden = false;
-  tip.innerHTML = `<strong>${esc(chartWhen(point.t))}</strong><span>Value ${esc(portMoney(point.value, model.currency))}</span><span>Cost ${esc(portMoney(point.cost, model.currency))}</span><span class="${tone(gain)}">Profit ${esc(portSigned(gain, model.currency))}${pct == null ? "" : ` (${esc(signedPct(pct))})`}</span>`;
+  tip.innerHTML = `<strong>${esc(chartWhen(point.t))}</strong><span>Value ${esc(portMoney(point.value + (point.cash || 0), model.currency))}</span>${point.cash >= 0.005 ? `<span>Cash ${esc(portMoney(point.cash, model.currency))}</span><span>Holdings ${esc(portMoney(point.value, model.currency))}</span>` : ""}<span>Cost ${esc(portMoney(point.cost, model.currency))}</span><span class="${tone(gain)}">Profit ${esc(portSigned(gain, model.currency))}${pct == null ? "" : ` (${esc(signedPct(pct))})`}</span>`;
   const wrap = event.currentTarget.parentElement.getBoundingClientRect();
   let left = pointer.clientX - wrap.left + 14;
   const top = pointer.clientY - wrap.top - 36;
@@ -3671,11 +3689,15 @@ function renderPortSummary(total, currency) {
   const shown = shownCurrency(currency);
   const trading = portTrading(currency);
   const box = $("port-summary");
+  const cash = total.cash || 0;
+  const cashCard = cash >= 0.005 ? [card("Cash", portMoney(cash, currency), "Ready for your next buy")] : [];
+  box.dataset.cash = cashCard.length ? "1" : "0";
   if (trading.count) {
     box.dataset.cards = "6";
     setHtml(box, [
-      card("Net Worth", portMoney(total.value + trading.balance, currency), `${shown} · investments + trading`),
+      card("Net Worth", portMoney(total.value + cash + trading.balance, currency), `${shown} · investments + ${cashCard.length ? "cash + " : ""}trading`),
       card("Investments", portMoney(total.value, currency), `${total.count} holding${total.count === 1 ? "" : "s"}`),
+      ...cashCard,
       card("Trading balance", portMoney(trading.balance, currency), `${trading.count} account${trading.count === 1 ? "" : "s"} · equity ${portMoney(trading.equity, currency)}`),
       card("Unrealized profit", portSigned(total.unrealized, currency), total.unrealized_pct == null ? "On open holdings" : signedPct(total.unrealized_pct), tone(total.unrealized)),
       card("Realized profit", portSigned(total.realized, currency), "From completed sales", tone(total.realized)),
@@ -3685,7 +3707,8 @@ function renderPortSummary(total, currency) {
   }
   box.dataset.cards = "4";
   setHtml(box, [
-    card("Value", portMoney(total.value, currency), `${shown} · ${total.count} holding${total.count === 1 ? "" : "s"}`),
+    card("Value", portMoney(total.value + cash, currency), `${shown} · ${total.count} holding${total.count === 1 ? "" : "s"}${cashCard.length ? " + cash" : ""}`),
+    ...cashCard,
     card("Cost", portMoney(total.cost, currency), "Paid, fees included"),
     card("Unrealized profit", portSigned(total.unrealized, currency), total.unrealized_pct == null ? "On open holdings" : signedPct(total.unrealized_pct), tone(total.unrealized)),
     card("Realized profit", portSigned(total.realized, currency), "From completed sales", tone(total.realized)),
@@ -3753,17 +3776,52 @@ function portRow(item) {
   </div>`;
 }
 
-function renderPortPositions(positions) {
+// Cash sits under the holdings. Sales add to it and buys draw on it; the balance can also be typed in.
+function portCashRow(total) {
+  if (total.cash == null) return ""; // a currency without transactions, or a server from before cash
+  const cur = total.currency;
+  const whole = total.value + total.cash;
+  const share = whole > 0 ? (total.cash / whole) * 100 : 0;
+  const entered = total.cash_entered_at;
+  const blank = `<div class="p-blank">—</div>`;
+  const editor = `<div class="p-price"><form class="p-price-form p-cash-form">
+      <div class="p-price-line"><input type="number" name="amount" step="any" inputmode="decimal" min="0" value="${esc(String(Number(total.cash.toFixed(2))))}" aria-label="Cash you have in ${esc(cur)}" /><button type="submit">Save</button><button type="button" class="ghost" data-pa="cancel-cash" aria-label="Cancel">×</button></div>
+    </form><small class="p-hint">What you have now, in ${esc(cur)}. Later trades change it from here.</small></div>`;
+  return `<div class="port-row port-cash" role="listitem" data-cash="${esc(cur)}" data-editing="${portCashEdit ? "1" : "0"}">
+    <div class="p-sym"><b>Cash</b><span class="p-name">${entered ? `Entered ${esc(portAge(entered))}` : "From your sales"}</span></div>
+    ${portCashEdit ? editor : blank + blank + blank}
+    <div class="p-value" data-label="Value"><b>${esc(portMoney(total.cash, cur))}</b><small>${esc(shownCurrency(cur))}</small></div>
+    ${blank}
+    <div class="p-share" data-label="Share"><span class="p-bar"><i style="width:${share.toFixed(1)}%"></i></span><small>${share.toFixed(1)}%</small></div>
+    <div class="p-act"><button type="button" class="ghost" data-pa="cash">Set balance</button>${entered ? `<button type="button" class="ghost" data-pa="undo-cash">Undo</button>` : ""}</div>
+  </div>`;
+}
+
+function renderPortPositions(positions, total) {
   if (portPriceEdit && !positions.some((item) => item.symbol === portPriceEdit)) portPriceEdit = "";
   const box = $("port-positions");
   // A lookup can finish while a price is being typed: remember the fields, redraw, then put them back.
-  const open = box.querySelector(".p-price-form");
+  const open = box.querySelector(".p-price-form[data-symbol]");
   const draft = open && open.dataset.symbol === portPriceEdit
     ? { symbol: portPriceEdit, price: open.elements.price.value, auto: open.elements.auto.checked, ticker: open.elements.ticker.value, focus: document.activeElement && open.contains(document.activeElement) ? document.activeElement.name : "" }
     : null;
-  box.innerHTML = positions.length ? positions.map(portRow).join("") : `<p class="sub port-none">No open holdings in this currency.</p>`;
+  const cashOpen = box.querySelector(".p-cash-form");
+  const cashRow = cashOpen && cashOpen.closest(".port-row");
+  const cashDraft = cashRow && portCashEdit && cashRow.dataset.cash === total.currency
+    ? { amount: cashOpen.elements.amount.value, focus: document.activeElement === cashOpen.elements.amount }
+    : null;
+  box.innerHTML = (positions.length ? positions.map(portRow).join("") : `<p class="sub port-none">No open holdings in this currency.</p>`) + portCashRow(total);
+  const cashInput = box.querySelector(".p-cash-form input");
+  if (cashInput && cashDraft) {
+    cashInput.value = cashDraft.amount;
+    if (cashDraft.focus) cashInput.focus();
+  } else if (cashInput && portFocusCash) {
+    cashInput.focus();
+    cashInput.select();
+  }
+  portFocusCash = false;
   if (draft) {
-    const form = box.querySelector(".p-price-form");
+    const form = box.querySelector(".p-price-form[data-symbol]");
     if (form && form.dataset.symbol === draft.symbol) {
       form.elements.price.value = draft.price;
       form.elements.auto.checked = draft.auto;
@@ -3772,7 +3830,7 @@ function renderPortPositions(positions) {
     }
   }
   if (portPriceEdit && portFocusPrice) {
-    const input = box.querySelector(".p-price-form input");
+    const input = box.querySelector(".p-price-form[data-symbol] input");
     if (input) {
       input.focus();
       input.select();
@@ -3870,7 +3928,7 @@ function renderPortfolio() {
   renderPortPriceNote(positions);
   drawPortChart();
   settle($("port-chart"));
-  renderPortPositions(positions);
+  renderPortPositions(positions, total);
   settle($("port-positions"), [currency, ...positions.map((item) => item.symbol + ":" + (item.allocation_pct || 0).toFixed(1))].join("|"));
   renderPortClosed(port.portfolio.closed.filter((item) => item.currency === currency));
   renderPortTx();
@@ -3912,6 +3970,12 @@ function syncPortHold() {
   const box = $("port-hold");
   const symbol = $("port-symbol").value.trim().toUpperCase();
   const editing = portForm && portForm.id != null;
+  if (portSide === "buy" && !editing) {
+    const code = ($("port-cur-in").value.trim() || "USD").toUpperCase();
+    const total = port ? port.portfolio.totals.find((item) => item.currency === code) : null;
+    box.textContent = total && total.cash >= 0.005 ? `Cash available: ${portMoney(total.cash, code)} ${shownCurrency(code)}. This buy uses it first.` : "";
+    return;
+  }
   if (portSide !== "sell" || !symbol || editing) {
     box.textContent = "";
     return;
@@ -4046,6 +4110,31 @@ async function savePortPrice(form) {
   if (lookup) refreshPortPrices(true);
 }
 
+async function savePortCash(form) {
+  const currency = form.closest(".port-row").dataset.cash;
+  const amount = parseFloat(form.elements.amount.value);
+  if (!(amount >= 0)) return portFlash("Enter the cash you have, 0 or more.", true);
+  try {
+    port = await portSend("PUT", "/api/investments/cash", { currency, amount });
+    portCashEdit = false;
+    portFlash(`Set your ${currency} cash.`, false);
+  } catch (failure) {
+    portFlash(failure.message, true);
+  }
+  renderPortfolio();
+}
+
+async function undoPortCash(currency) {
+  try {
+    port = await portSend("DELETE", `/api/investments/cash/${encodeURIComponent(currency)}`);
+    portCashEdit = false;
+    portFlash(`Removed the last ${currency} cash balance you entered.`, false);
+  } catch (failure) {
+    portFlash(failure.message, true);
+  }
+  renderPortfolio();
+}
+
 async function deletePortTx(id) {
   clearTimeout(portArmTimer);
   portArm = 0;
@@ -4071,7 +4160,7 @@ function bindPortfolio() {
   });
   $("port-form").addEventListener("input", (event) => {
     updatePortTotal();
-    if (event.target.id === "port-symbol") syncPortHold();
+    if (event.target.id === "port-symbol" || event.target.id === "port-cur-in") syncPortHold();
   });
   $("port-symbol").addEventListener("change", () => {
     const symbol = $("port-symbol").value.trim().toUpperCase();
@@ -4105,6 +4194,7 @@ function bindPortfolio() {
     const button = event.target.closest("button[data-pcur]");
     if (!button) return;
     portCurrency = button.dataset.pcur;
+    portCashEdit = false;
     try { localStorage.setItem("journal-port-currency", portCurrency); } catch (error) {}
     renderPortfolio();
   });
@@ -4121,6 +4211,15 @@ function bindPortfolio() {
     } else if (action === "cancel-price") {
       portPriceEdit = "";
       renderPortfolio();
+    } else if (action === "cash") {
+      portCashEdit = true;
+      portFocusCash = true;
+      renderPortfolio();
+    } else if (action === "cancel-cash") {
+      portCashEdit = false;
+      renderPortfolio();
+    } else if (action === "undo-cash") {
+      undoPortCash(row.dataset.cash);
     } else if (action === "buy" || action === "sell") {
       openPortForm({ symbol, side: action });
     }
@@ -4136,7 +4235,8 @@ function bindPortfolio() {
     const form = event.target.closest(".p-price-form");
     if (!form) return;
     event.preventDefault();
-    savePortPrice(form);
+    if (form.classList.contains("p-cash-form")) savePortCash(form);
+    else savePortPrice(form);
   });
   $("port-tx").addEventListener("click", (event) => {
     const button = event.target.closest("[data-ta]");

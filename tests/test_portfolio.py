@@ -128,3 +128,69 @@ def test_price_for_a_symbol_without_transactions_is_ignored():
     prices = [{"symbol": "GHOST", "time": T0 + DAY, "price": 5.0}]
     portfolio = build_portfolio([tx("buy", 1, 100.0, T0, id=1)], prices, T0 + 2 * DAY)
     assert [p["t"] for p in portfolio["history"]["USD"]] == [T0, T0 + 2 * DAY]
+
+
+# -- cash --------------------------------------------------------------------------------------
+
+
+def usd(portfolio):
+    return next(t for t in portfolio["totals"] if t["currency"] == "USD")
+
+
+def test_a_sale_adds_to_cash_without_touching_cost_or_profit():
+    txs = [tx("buy", 10, 50.0, T0, id=1), tx("sell", 5, 100.0, T0 + DAY, fee=1.0, id=2)]
+    portfolio = build_portfolio(txs, [], T0 + 2 * DAY)
+    total = usd(portfolio)
+    assert total["cash"] == pytest.approx(499)
+    assert total["value"] == pytest.approx(500) and total["cost"] == pytest.approx(250)
+    assert total["unrealized"] == pytest.approx(250) and total["realized"] == pytest.approx(249)
+    assert one(portfolio)["allocation_pct"] == pytest.approx(500 / 999 * 100)
+
+
+def test_a_buy_draws_on_cash_and_the_rest_is_new_money():
+    txs = [tx("buy", 1, 300.0, T0, id=1), tx("sell", 1, 400.0, T0 + DAY, id=2),
+           tx("buy", 1, 150.0, T0 + 2 * DAY, symbol="BBB", fee=1.0, id=3)]
+    assert usd(build_portfolio(txs, [], T0 + 3 * DAY))["cash"] == pytest.approx(249)
+    txs.append(tx("buy", 1, 1000.0, T0 + 3 * DAY, symbol="CCC", id=4))
+    assert usd(build_portfolio(txs, [], T0 + 4 * DAY))["cash"] == 0  # never below zero
+
+
+def test_buys_before_any_sale_need_no_cash():
+    assert usd(build_portfolio([tx("buy", 1, 100.0, T0, id=1)], [], T0 + DAY))["cash"] == 0
+
+
+def test_swapping_holdings_at_one_moment_spends_the_sale():
+    # Also covers a sale's proceeds recorded by hand as a stablecoin holding: the money is counted once.
+    txs = [tx("buy", 10, 50.0, T0, id=1), tx("buy", 500, 1.0, T0 + DAY, symbol="USDT", id=2),
+           tx("sell", 5, 100.0, T0 + DAY, id=3)]
+    total = usd(build_portfolio(txs, [], T0 + 2 * DAY))
+    assert total["cash"] == 0 and total["value"] == pytest.approx(1000)
+
+
+def test_in_and_out_at_one_moment_keeps_all_the_proceeds():
+    txs = [tx("buy", 1, 100.0, T0, id=1), tx("sell", 1, 110.0, T0, id=2)]
+    assert usd(build_portfolio(txs, [], T0 + DAY))["cash"] == pytest.approx(110)
+
+
+def test_an_entered_balance_counts_from_its_moment():
+    txs = [tx("buy", 1, 100.0, T0, id=1), tx("sell", 1, 200.0, T0 + DAY, id=2),
+           tx("buy", 1, 30.0, T0 + 3 * DAY, symbol="BBB", id=3)]
+    entered = [{"id": 1, "currency": "USD", "time": T0 + 2 * DAY, "amount": 50.0}]
+    portfolio = build_portfolio(txs, [], T0 + 4 * DAY, entered)
+    assert usd(portfolio)["cash"] == pytest.approx(20) and usd(portfolio)["cash_entered_at"] == T0 + 2 * DAY
+    assert [p["cash"] for p in portfolio["history"]["USD"]] == pytest.approx([0, 200, 50, 20, 20])
+
+
+def test_cash_is_kept_per_currency():
+    txs = [tx("buy", 1, 100.0, T0, id=1), tx("sell", 1, 120.0, T0 + DAY, id=2),
+           tx("buy", 1, 50.0, T0 + 2 * DAY, symbol="BBB", currency="EUR", id=3)]
+    cash = {t["currency"]: t["cash"] for t in build_portfolio(txs, [], T0 + 3 * DAY)["totals"]}
+    assert cash == {"USD": pytest.approx(120), "EUR": 0}
+
+
+def test_history_does_not_dip_when_everything_is_sold():
+    prices = [{"symbol": "ANTH", "time": T0 + DAY, "price": 90.0}]
+    txs = [tx("buy", 10, 80.0, T0, id=1), tx("sell", 10, 90.0, T0 + 2 * DAY, id=2)]
+    series = build_portfolio(txs, prices, T0 + 3 * DAY)["history"]["USD"]
+    assert [p["value"] + p["cash"] for p in series] == pytest.approx([800, 900, 900, 900])
+    assert [p["cost"] for p in series] == pytest.approx([800, 800, 0, 0])
