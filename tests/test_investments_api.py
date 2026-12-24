@@ -98,3 +98,27 @@ def test_validation_message_is_plain_text(client):
     assert response.status_code == 422
     detail = response.json()["detail"]
     assert isinstance(detail, str) and "symbol" in detail and "Value error" not in detail
+
+
+def test_set_and_undo_cash(client):
+    def cash(data):
+        return data["portfolio"]["totals"][0]["cash"]
+
+    assert client.put("/api/investments/cash", json={"currency": "USD", "amount": 5}).status_code == 400  # nothing tracked yet
+    client.post("/api/investments/transactions", json=BUY)
+    sold = client.post("/api/investments/transactions", json=dict(BUY, side="sell", quantity=2, price=100, time=NOW - 86400)).json()
+    assert cash(sold) == pytest.approx(200)
+    assert cash(client.put("/api/investments/cash", json={"currency": "usd", "amount": 150}).json()) == 150
+    assert cash(client.put("/api/investments/cash", json={"currency": "USD", "amount": 0}).json()) == 0
+    assert cash(client.delete("/api/investments/cash/USD").json()) == 150  # back to the one before
+    assert cash(client.delete("/api/investments/cash/usd").json()) == pytest.approx(200)  # back to automatic
+    assert client.delete("/api/investments/cash/USD").status_code == 404
+    assert client.put("/api/investments/cash", json={"currency": "USD", "amount": -1}).status_code == 422
+
+
+def test_deleting_everything_clears_entered_cash(client):
+    tx_id = client.post("/api/investments/transactions", json=BUY).json()["transactions"][0]["id"]
+    client.put("/api/investments/cash", json={"currency": "USD", "amount": 40})
+    client.delete(f"/api/investments/transactions/{tx_id}")
+    again = client.post("/api/investments/transactions", json=BUY).json()
+    assert again["portfolio"]["totals"][0]["cash"] == 0

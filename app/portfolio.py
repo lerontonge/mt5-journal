@@ -5,12 +5,18 @@ removes cost at the current average, and the difference between what you receive
 and that cost is realized profit. A holding's value is its quantity times the newest price known:
 a price you typed in, or the price of your latest trade, whichever is newer.
 
+Cash is kept per currency. A sale adds what you received, and a buy draws on what is there. When a buy
+costs more than the cash on hand, the rest is money you brought in, so cash never goes below zero and
+buys from before any sale need nothing recorded. You can also state the balance you really have (after a
+deposit or withdrawal); it counts from that moment. Cash is never part of cost or profit.
+
 Everything here is plain functions over dicts, so it can be tested without a database or a browser.
 """
 
 from __future__ import annotations
 
 import re
+from bisect import bisect_right
 from collections import defaultdict
 from datetime import datetime, timezone
 
@@ -55,11 +61,46 @@ def ledger_error(transactions: list[dict]) -> str | None:
     return None
 
 
-def build_portfolio(transactions: list[dict], prices: list[dict], now: float) -> dict:
+def cash_timeline(transactions: list[dict], balances: list[dict]) -> dict[str, list[tuple[float, float]]]:
+    """Cash per currency as (time, balance) steps, one per moment it was touched.
+
+    At one moment, buys come first when the same symbol is also sold then (a quick in-and-out), next the
+    sales, then the other buys, so swapping one holding for another spends the money from the sale.
+    A balance you entered comes last: it is what you had once everything at that moment was done.
+    """
+    sold = {(tx["symbol"], tx["time"]) for tx in transactions if tx["side"] == "sell"}
+    events: list[tuple] = []
+    for tx in transactions:
+        gross = tx["quantity"] * tx["price"]
+        if tx["side"] == "sell":
+            rank, change = 1, gross - tx["fee"]
+        else:
+            rank, change = (0 if (tx["symbol"], tx["time"]) in sold else 2), -(gross + tx["fee"])
+        events.append((tx["time"], rank, tx.get("id") or 0, tx["currency"], change))
+    for entry in balances:
+        events.append((entry["time"], 3, entry.get("id") or 0, entry["currency"], entry["amount"]))
+    events.sort(key=lambda event: event[:3])
+
+    steps: dict[str, list[tuple[float, float]]] = defaultdict(list)
+    for when, rank, _id, currency, amount in events:
+        line = steps[currency]
+        held = line[-1][1] if line else 0.0
+        balance = amount if rank == 3 else max(0.0, held + amount)
+        if balance <= EPS:
+            balance = 0.0
+        if line and line[-1][0] == when:
+            line[-1] = (when, balance)
+        else:
+            line.append((when, balance))
+    return dict(steps)
+
+
+def build_portfolio(transactions: list[dict], prices: list[dict], now: float, balances: list[dict] = ()) -> dict:
     """Positions, totals and a value-over-time series.
 
     transactions: dicts with symbol, name, kind, platform, side, quantity, price, fee, currency, time (+ id).
     prices: price points, dicts with symbol, time, price and optionally source ("manual" or the site it came from).
+    balances: cash balances you entered, dicts with currency, time, amount (+ id).
     """
     txs = sorted(transactions, key=_order)
     by_symbol: dict[str, list[dict]] = defaultdict(list)
@@ -74,7 +115,7 @@ def build_portfolio(transactions: list[dict], prices: list[dict], now: float) ->
     totals: dict[str, dict] = {}
 
     def total_for(currency: str) -> dict:
-        return totals.setdefault(currency, {"currency": currency, "value": 0.0, "cost": 0.0, "realized": 0.0, "fees": 0.0, "count": 0})
+        return totals.setdefault(currency, {"currency": currency, "value": 0.0, "cash": 0.0, "cost": 0.0, "realized": 0.0, "fees": 0.0, "count": 0})
 
     for symbol, items in by_symbol.items():
         currency = items[0]["currency"]
@@ -133,8 +174,17 @@ def build_portfolio(transactions: list[dict], prices: list[dict], now: float) ->
         total["cost"] += cost
         total["count"] += 1
 
+    tracked = {tx["currency"] for tx in txs}
+    balances = [entry for entry in balances if entry["currency"] in tracked]
+    cash = cash_timeline(txs, balances)
+    for currency, total in totals.items():
+        total["cash"] = cash[currency][-1][1]
+        entered = [entry for entry in balances if entry["currency"] == currency]
+        total["cash_entered_at"] = max(entry["time"] for entry in entered) if entered else None
+
     for position in positions:
-        whole = totals[position["currency"]]["value"]
+        total = totals[position["currency"]]
+        whole = total["value"] + total["cash"]
         position["allocation_pct"] = position["value"] / whole * 100 if whole > 0 else 0.0
     positions.sort(key=lambda item: -item["value"])
     closed.sort(key=lambda item: -item["closed_time"])
@@ -145,19 +195,27 @@ def build_portfolio(transactions: list[dict], prices: list[dict], now: float) ->
     return {
         "positions": positions,
         "closed": closed,
-        "totals": sorted(totals.values(), key=lambda item: -item["value"]),
-        "history": _history(txs, manual, now),
+        "totals": sorted(totals.values(), key=lambda item: -(item["value"] + item["cash"])),
+        "history": _history(txs, manual, now, balances, cash),
     }
 
 
-def _history(txs: list[dict], manual: dict[str, list[tuple[float, float, str]]], now: float) -> dict[str, list[dict]]:
-    """Value and cost over time, per currency: one point per moment something changed, plus now."""
+def _history(
+    txs: list[dict],
+    manual: dict[str, list[tuple[float, float, str]]],
+    now: float,
+    balances: list[dict],
+    cash: dict[str, list[tuple[float, float]]],
+) -> dict[str, list[dict]]:
+    """Value of the holdings, cash and cost over time, per currency: one point per moment something changed, plus now."""
     events: list[tuple] = []
     for tx in txs:
         events.append((tx["time"], 0, tx.get("id") or 0, "tx", tx))
     for symbol, points in manual.items():
         for when, value, _origin in points:
             events.append((when, 1, 0, "price", (symbol, value)))
+    for entry in balances:
+        events.append((entry["time"], 2, 0, "cash", entry["currency"]))
     events.sort(key=lambda event: event[:3])
     if not events:
         return {}
@@ -168,6 +226,12 @@ def _history(txs: list[dict], manual: dict[str, list[tuple[float, float, str]]],
     price: dict[str, float] = {}
     started: set[str] = set()
     series: dict[str, list[dict]] = defaultdict(list)
+
+    cash_times = {currency: [when for when, _balance in line] for currency, line in cash.items()}
+
+    def cash_at(currency: str, moment: float) -> float:
+        index = bisect_right(cash_times.get(currency, []), moment)
+        return cash[currency][index - 1][1] if index else 0.0
 
     def snapshot(moment: float, only: set[str] | None = None) -> None:
         """Add a point for the currencies named in `only` (every currency when None)."""
@@ -180,11 +244,12 @@ def _history(txs: list[dict], manual: dict[str, list[tuple[float, float, str]]],
             bucket[1] += cost[symbol]
         for currency in (set(sums) | started) if only is None else only:
             value, basis = sums.get(currency, [0.0, 0.0])
-            if currency not in started and value == 0 and basis == 0:
+            held = cash_at(currency, moment)
+            if currency not in started and value == 0 and basis == 0 and held == 0:
                 continue
             started.add(currency)
             points = series[currency]
-            point = {"t": moment, "value": round(value, 6), "cost": round(basis, 6)}
+            point = {"t": moment, "value": round(value, 6), "cash": round(held, 6), "cost": round(basis, 6)}
             if points and points[-1]["t"] == moment:
                 points[-1] = point
             else:
@@ -197,6 +262,9 @@ def _history(txs: list[dict], manual: dict[str, list[tuple[float, float, str]]],
         while index < len(events) and events[index][0] == moment:
             _, _, _, kind, payload = events[index]
             index += 1
+            if kind == "cash":
+                touched.add(payload)
+                continue
             owner = payload["symbol"] if kind == "tx" else payload[0]
             if owner in currency_of:  # a price for a symbol with no transactions is ignored
                 touched.add(currency_of[owner])

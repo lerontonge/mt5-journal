@@ -31,7 +31,8 @@ Nothing leaves your computer except the price lookups for your investments. Pass
   - Crypto: Binance, then Coinbase, then Yahoo Finance.
   - A price must be in the holding's currency to be used. If every source fails, the last price is kept and the page says why.
 - Each holding can be set to a manual price, or looked up under a different ticker (for example, a holding named ANTHROPIC priced as `ANT`).
-- **Net Worth** = investments + MetaTrader trading balance. Also shown: unrealized and realized profit, cost, a value-over-time chart, per-currency tabs and a list of all transactions.
+- **Cash** is tracked per currency: a sale adds what you received and a buy uses it first. Anything a buy needs beyond that counts as new money, so cash never goes below zero. After a deposit or withdrawal, press *Set balance* on the Cash row to enter what you really have. Cash is in Net Worth and the chart, never in cost or profit.
+- **Net Worth** = investments + cash + MetaTrader trading balance. Also shown: unrealized and realized profit, cost, a value-over-time chart, per-currency tabs and a list of all transactions.
 
 ### Insights
 - Profit by weekday, trading session and time of day.

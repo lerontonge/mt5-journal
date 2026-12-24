@@ -76,6 +76,16 @@ class InvestStore:
             )
             """
         )
+        self._conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS invest_cash (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                currency TEXT NOT NULL,
+                time INTEGER NOT NULL,
+                amount REAL NOT NULL
+            )
+            """
+        )
         self._conn.commit()
 
     # -- reading ---------------------------------------------------------------------------
@@ -95,6 +105,12 @@ class InvestStore:
         with self._lock:
             rows = self._conn.execute("SELECT symbol, time, price, source FROM invest_price").fetchall()
         return [{"symbol": symbol, "time": when, "price": value, "source": origin} for symbol, when, value, origin in rows]
+
+    def balances(self) -> list[dict]:
+        """Cash balances entered by hand. Everything else about cash follows from the transactions."""
+        with self._lock:
+            rows = self._conn.execute("SELECT id, currency, time, amount FROM invest_cash").fetchall()
+        return [{"id": entry, "currency": currency, "time": when, "amount": amount} for entry, currency, when, amount in rows]
 
     def settings(self) -> dict[str, dict]:
         """Per-holding price settings: mode ("auto" fetches the price, "manual" keeps what you type) and an optional ticker."""
@@ -210,10 +226,29 @@ class InvestStore:
             )
             self._conn.commit()
 
+    def set_cash(self, currency: str, amount: float, when: int) -> None:
+        with self._lock:
+            if not any(item["currency"] == currency for item in self._transactions()):
+                raise ValueError(f"Add a transaction in {currency} before setting its cash.")
+            self._conn.execute("INSERT INTO invest_cash (currency, time, amount) VALUES (?, ?, ?)", (currency, when, amount))
+            self._conn.commit()
+
+    def undo_cash(self, currency: str) -> None:
+        """Forget the newest balance entered by hand, which brings back the one before it (or the automatic one)."""
+        with self._lock:
+            cursor = self._conn.execute(
+                "DELETE FROM invest_cash WHERE id = (SELECT id FROM invest_cash WHERE currency = ? ORDER BY time DESC, id DESC LIMIT 1)",
+                (currency,),
+            )
+            self._conn.commit()
+            if not cursor.rowcount:
+                raise KeyError(currency)
+
     def _prune_prices(self) -> None:
-        """Drop prices and settings for symbols that no longer have any transaction."""
+        """Drop prices, settings and cash balances that no longer have any transaction behind them."""
         self._conn.execute("DELETE FROM invest_price WHERE symbol NOT IN (SELECT DISTINCT symbol FROM invest_tx)")
         self._conn.execute("DELETE FROM invest_source WHERE symbol NOT IN (SELECT DISTINCT symbol FROM invest_tx)")
+        self._conn.execute("DELETE FROM invest_cash WHERE currency NOT IN (SELECT DISTINCT currency FROM invest_tx)")
 
 
 # -- API ---------------------------------------------------------------------------------------
@@ -288,6 +323,19 @@ class PriceIn(BaseModel):
         value = clean_symbol(value)
         if not SYMBOL.match(value):
             raise ValueError("Invalid symbol")
+        return value
+
+
+class CashIn(BaseModel):
+    currency: str
+    amount: float = Field(ge=0, le=MAX_AMOUNT)
+
+    @field_validator("currency")
+    @classmethod
+    def _currency(cls, value: str) -> str:
+        value = value.strip().upper()
+        if not CURRENCY.match(value):
+            raise ValueError("Use a currency code such as USD")
         return value
 
 
@@ -411,7 +459,7 @@ def payload(store: InvestStore, now: float, feed: PriceFeed | None = None) -> di
     return {
         "now": now,
         "transactions": transactions,
-        "portfolio": build_portfolio(transactions, store.prices(), now),
+        "portfolio": build_portfolio(transactions, store.prices(), now, store.balances()),
         "sources": sources,
     }
 
@@ -466,6 +514,22 @@ def make_router(store: InvestStore, clock=time.time, fetch=http_get) -> APIRoute
             store.set_price(body.symbol, body.price, when)
         except ValueError as error:
             raise HTTPException(status_code=400, detail=str(error))
+        return payload(store, clock(), feed)
+
+    @router.put("/cash")
+    def set_cash(body: CashIn) -> dict:
+        try:
+            store.set_cash(body.currency, body.amount, int(clock()))
+        except ValueError as error:
+            raise HTTPException(status_code=400, detail=str(error))
+        return payload(store, clock(), feed)
+
+    @router.delete("/cash/{currency}")
+    def undo_cash(currency: str) -> dict:
+        try:
+            store.undo_cash(currency.strip().upper())
+        except KeyError:
+            raise HTTPException(status_code=404, detail="There is no entered cash balance to undo")
         return payload(store, clock(), feed)
 
     @router.post("/refresh")
