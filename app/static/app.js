@@ -410,7 +410,6 @@ function filteredTrades() {
 
 function renderStatus() {
   const live = state.terminals.filter((item) => item.connected).length;
-  const whenText = state.as_of ? new Date(state.as_of * 1000).toLocaleTimeString() : "—";
   if (!state.terminals.length) {
     $("status").textContent = "No MetaTrader 5 terminals found";
     return;
@@ -437,7 +436,7 @@ function renderStatus() {
     return;
   }
   el.textContent = live
-    ? `${accounts} account${accounts === 1 ? "" : "s"} · ${live} terminal${live === 1 ? "" : "s"} live · ${whenText}`
+    ? `${accounts} account${accounts === 1 ? "" : "s"} · ${live} terminal${live === 1 ? "" : "s"} live`
     : "Terminals found, waiting for a logged-in session";
 }
 
@@ -477,11 +476,11 @@ function renderMetrics() {
   const start = new Date();
   start.setHours(0, 0, 0, 0);
   const startUnix = start.getTime() / 1000;
-  let closedToday = 0;
-  let openCount = 0;
+  let closedToday = 0, closedCount = 0;
+  let openCount = 0, longs = 0;
   for (const trade of accountTrades()) {
-    if (trade.status === "open") openCount += 1;
-    if (trade.status === "closed" && trade.close_time >= startUnix) closedToday += trade.net;
+    if (trade.status === "open") { openCount += 1; if (trade.side === "long") longs += 1; }
+    if (trade.status === "closed" && trade.close_time >= startUnix) { closedToday += trade.net; closedCount += 1; }
   }
   const tiles = [];
   if (!groups.size) groups.set("", null);
@@ -494,9 +493,10 @@ function renderMetrics() {
       { id: `floating-${currency}`, label: "Floating", value: row && row.floating, show, extra: unit, tone: row ? tone(row.floating) : "" },
     );
   }
-  tiles.push({ id: "today", label: "Closed today", value: closedToday, show: (value) => amount("pnl", value), extra: showXcd ? shownCurrency() : "", tone: tone(closedToday) });
-  tiles.push({ id: "open", label: "Open trades", value: openCount, show: (value) => String(Math.round(value)) });
+  tiles.push({ id: "today", label: "Closed today", value: closedToday, show: (value) => amount("pnl", value), extra: `${showXcd ? `${shownCurrency()} · ` : ""}${closedCount} trade${closedCount === 1 ? "" : "s"}`, tone: tone(closedToday) });
+  tiles.push({ id: "open", label: "Open trades", value: openCount, show: (value) => String(Math.round(value)), extra: openCount ? `${longs} long · ${openCount - longs} short` : "None running" });
   paintMetrics(tiles);
+  renderGlance(tiles);
   setMood(closedToday);
 }
 
@@ -558,6 +558,7 @@ function paintMetrics(tiles) {
     const el = box.children[index];
     const strong = el.querySelector("strong");
     strong.className = tile.tone || "";
+    if (!tile.id.startsWith("open")) flashMove(strong, tile.value);
     rollTo(strong, tile.value, tile.show);
     const unit = el.querySelector("em");
     unit.textContent = tile.extra || "";
@@ -739,13 +740,14 @@ function renderTable() {
     const exit = trade.status === "open" ? `<span class="pill open">open</span>` : esc(trade.exit || "closed");
     const label = `${trade.account} ${trade.symbol} ${trade.side} ${amount("trades", trade.net, trade.currency)}`;
     return `<tr data-key="${esc(trade.key)}" class="${trade.key === selectedKey ? "selected" : ""}" tabindex="0" role="button" aria-label="${esc(label)}">
-      <td>${when(trade.close_time || trade.open_time)}</td>
-      ${showAccount ? `<td>${esc(trade.account)}</td>` : ""}
-      <td>${esc(trade.symbol)} ${marked}</td>
-      <td><span class="pill ${trade.side === "short" ? "short" : ""}">${esc(trade.side)}</span></td>
-      <td class="num">${trade.volume.toFixed(2)}</td>
-      <td class="num ${tone(trade.net)}">${amount("trades", trade.net, trade.currency)}</td>
-      <td>${exit}</td>
+      <td class="c-when">${when(trade.close_time || trade.open_time)}</td>
+      ${showAccount ? `<td class="c-acct">${esc(trade.account)}</td>` : ""}
+      <td class="c-sym">${esc(trade.symbol)} ${marked}</td>
+      <td class="c-side"><span class="pill ${trade.side === "short" ? "short" : ""}">${esc(trade.side)}</span></td>
+      <td class="num c-vol">${trade.volume.toFixed(2)}</td>
+      <td class="num c-net ${tone(trade.net)}">${amount("trades", trade.net, trade.currency)}</td>
+      <td class="c-exit">${exit}</td>
+      <td class="c-more">${[when(trade.close_time || trade.open_time), showAccount ? esc(trade.account) : "", `${trade.volume.toFixed(2)} lots`].filter(Boolean).join(" · ")}</td>
     </tr>`;
   }).join("");
   scroller.innerHTML = `<table>
@@ -755,6 +757,13 @@ function renderTable() {
   scroller.scrollTop = top;
   scroller.querySelectorAll("tr[data-key]").forEach((row) => {
     row.addEventListener("click", () => selectTrade(row.dataset.key));
+    row.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter" && event.key !== " ") return;
+      event.preventDefault();
+      selectTrade(row.dataset.key);
+      const again = [...scroller.querySelectorAll("tr[data-key]")].find((item) => item.dataset.key === row.dataset.key);
+      if (again) again.focus({ preventScroll: true });
+    });
   });
 }
 
@@ -828,6 +837,7 @@ async function selectTrade(key) {
   dirty = false;
   renderTable();
   renderEditor();
+  if (isPhone()) openSheet();
 }
 
 async function saveNote() {
@@ -1243,6 +1253,7 @@ function growthChart(curve, trades, start, end) {
   const y = (value) => padT + (1 - (value - min) / (max - min)) * (height - padT - padB);
   const ink = chartInk();
   const colour = drawdown ? ink.loss : reviewView === "trades" ? ink.accent : head < 0 ? ink.loss : ink.gain;
+  $("review-legend").style.setProperty("--line-tone", colour);
   const grid = ticks.map((tick) => `<line x1="${padL}" x2="${width - padR}" y1="${y(tick).toFixed(1)}" y2="${y(tick).toFixed(1)}" stroke="${ink.line}" stroke-width="1"></line>
       <text x="${padL - 8}" y="${(y(tick) + 4).toFixed(1)}" text-anchor="end" fill="${ink.muted}" font-size="11">${esc(reviewAxis(tick, step))}</text>`).join("");
   // date (or trade number) labels
@@ -1842,7 +1853,8 @@ function axisTick(value, step, percent) {
 
 function dailyBars(days) {
   if (!days.some((day) => day.count)) return `<p class="sub">No closed trades this month.</p>`;
-  const { width, height } = chartSize(0.46);
+  // Drawn at the card's real width, so its labels match the other charts.
+  const width = Math.max(280, Math.round($("daily-bars").clientWidth) || 360), height = 200;
   const padX = 8;
   const padTop = 12;
   const padBottom = 22;
@@ -1862,7 +1874,7 @@ function dailyBars(days) {
     const tick = index % labelStep === 0
       ? `<text x="${(x + barW / 2).toFixed(1)}" y="${height - 6}" text-anchor="middle" fill="${ink.muted}" font-size="11">${day.day}</text>`
       : "";
-    return `<g><title>${day.key}: ${isHidden("charts") ? "amount hidden" : money(day.net)}</title><rect class="bar ${day.net < 0 ? "down" : "up"}" x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${heightPx.toFixed(1)}" rx="2" fill="${color}"></rect>${tick}</g>`;
+    return `<g><title>${day.key}: ${isHidden("charts") ? "amount hidden" : money(day.net)}</title><rect class="bar ${day.net < 0 ? "down" : "up"}" x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${heightPx.toFixed(1)}" rx="2" fill="${color}"></rect>${day.count ? `<rect class="hit" data-bar-day="${day.key}" x="${(padX + index * slot).toFixed(1)}" y="0" width="${slot.toFixed(1)}" height="${height}" fill="transparent"></rect>` : ""}${tick}</g>`;
   }).join("");
   return `<svg class="chart" viewBox="0 0 ${width} ${height}" width="100%" role="img" aria-label="Profit for each day of the month">
     <line x1="${padX}" x2="${width - padX}" y1="${zero}" y2="${zero}" stroke="${ink.line}"></line>
@@ -1882,7 +1894,7 @@ function curveSvg(days) {
     return `<p class="sub">The cumulative line fills in as the month gets closed trades.</p>`;
   }
   // Draw at the card's real width so the box and grid fill it and the text stays 1:1.
-  const width = Math.max(300, Math.min(Math.round($("curve").clientWidth) || 360, 1000));
+  const width = Math.max(300, Math.min(Math.round($("curve").clientWidth) || 360, 1300));
   const height = Math.round(Math.min(300, Math.max(200, width * 0.5)));
   const padL = 54;
   const padR = 14;
@@ -1912,7 +1924,7 @@ function curveSvg(days) {
 
   const last = points[points.length - 1];
   const spoken = percent ? `${last >= 0 ? "+" : ""}${last.toFixed(2)}%` : (masked ? "hidden" : money(last));
-  curveModel = { days: dayValues, points, rawPoints, width, height, padL, padR, padT, padB, divisor, mode: curveMode };
+  curveModel = { days: dayValues, ys: points.map(y), points, rawPoints, width, height, padL, padR, padT, padB, divisor, mode: curveMode };
   return `<svg class="chart" viewBox="0 0 ${width} ${height}" width="100%" role="img" aria-label="Cumulative closed ${percent ? "percentage" : "profit"}, ending at ${spoken}">
     <rect x="${padL}" y="${padT}" width="${plotW}" height="${plotH}" fill="${ink.flat}" fill-opacity="0.4"></rect>
     ${horizontal}
@@ -1925,6 +1937,7 @@ function curveSvg(days) {
     <circle class="end" cx="${x(points.length - 1).toFixed(1)}" cy="${y(last).toFixed(1)}" r="3.5" fill="${color}"></circle>
     <rect x="${padL}" y="${padT}" width="${plotW}" height="${plotH}" fill="none" stroke="${ink.muted}" stroke-opacity="0.6" stroke-width="1.25"></rect>
     <line id="curve-guide" visibility="hidden" stroke="${ink.accent}" stroke-width="1" y1="${padT}" y2="${padT + plotH}"></line>
+    <circle id="curve-dot" visibility="hidden" r="4.5" fill="${color}" stroke="${ink.flat}" stroke-width="2"></circle>
   </svg>`;
 }
 
@@ -1949,6 +1962,10 @@ function onCurveMove(event) {
     guide.setAttribute("x1", x.toFixed(1));
     guide.setAttribute("x2", x.toFixed(1));
     guide.setAttribute("visibility", "visible");
+    const dot = svg.querySelector("#curve-dot");
+    dot.setAttribute("cx", x.toFixed(1));
+    dot.setAttribute("cy", curveModel.ys[index].toFixed(1));
+    dot.setAttribute("visibility", "visible");
   }
   const whenLabel = new Date(day.key + "T00:00:00").toLocaleDateString(undefined, { month: "short", day: "numeric" });
   tip.hidden = false;
@@ -1970,6 +1987,8 @@ function hideCurveTip() {
   if (tip) tip.hidden = true;
   const guide = document.querySelector("#curve-guide");
   if (guide) guide.setAttribute("visibility", "hidden");
+  const dot = document.querySelector("#curve-dot");
+  if (dot) dot.setAttribute("visibility", "hidden");
 }
 
 function symbolBars(days) {
@@ -1986,7 +2005,7 @@ function symbolBars(days) {
   const max = Math.max(...rows.map((row) => Math.abs(row[1].net)), 1);
   return rows.map(([name, row]) => {
     const width = Math.max(4, (Math.abs(row.net) / max) * 100);
-    return `<div class="hbar"><span>${esc(name)}</span><span class="track"><span class="fill ${tone(row.net)}" style="width:${width.toFixed(1)}%"></span></span><span class="num ${tone(row.net)}">${amount("charts", row.net)}</span></div>`;
+    return `<div class="hbar" role="button" tabindex="0" data-bar-symbol="${esc(name)}" title="See ${esc(name)} trades"><span>${esc(name)}</span><span class="track"><span class="fill ${tone(row.net)}" style="width:${width.toFixed(1)}%"></span></span><span class="num ${tone(row.net)}">${amount("charts", row.net)}</span></div>`;
   }).join("");
 }
 
@@ -2638,6 +2657,7 @@ function renderServerLive() {
       ` MetaTrader: ${live} of ${(state.terminals || []).length} terminals live.`;
   }
   pill.dataset.state = state_;
+  document.documentElement.dataset.server = state_; // the dot beside the clock
   pill.title = title;
   $("server-live-text").innerHTML = text.includes("<span") ? text : esc(text);
 }
@@ -3157,6 +3177,7 @@ function openSymbolTrades(symbol) {
   filters.q = symbol;
   filters.status = "all";
   filters.day = "";
+  renderDayChip();
   filters.range = "all";
   $("search").value = symbol;
   $("status-filter").value = "all";
@@ -4365,6 +4386,7 @@ function bind() {
     }, 150);
   });
   bindEffects();
+  bindPlay();
   $("month-prev").addEventListener("click", () => shiftMonth(-1));
   $("month-next").addEventListener("click", () => shiftMonth(1));
   const setMr = (key, value) => { try { localStorage.setItem(key, value); } catch (error) {} };
@@ -4644,6 +4666,23 @@ function showLock(info) {
   $("lock-form").addEventListener("submit", (event) => { event.preventDefault(); submit(); });
   draw();
   focus();
+  decorateLock(box);
+}
+
+function decorateLock(box) {
+  const card = box.querySelector(".lock-card");
+  if (!card || card.querySelector(".lock-clock")) return;
+  const clock = document.createElement("p");
+  clock.className = "lock-clock";
+  card.insertBefore(clock, card.querySelector("h1"));
+  const tick = () => {
+    clock.textContent = new Date().toLocaleString(undefined, { weekday: "short", hour: "2-digit", minute: "2-digit" });
+  };
+  tick();
+  const timer = setInterval(() => {
+    if (!document.body.contains(box)) { clearInterval(timer); return; }
+    tick();
+  }, 1000);
 }
 
 // Loading screen → greeting (right after you sign in) → the journal, already filled in.
@@ -5713,7 +5752,7 @@ function ptrBlocked(target) {
   if (document.documentElement.dataset.auth !== "ok") return true; // PIN or loading screen
   if (pageScrollTop() > 0) return true;
   if (!$("bell-panel").hidden || !$("export-menu").hidden) return true;
-  if (target.closest("#pages, input, textarea, select, .session-track, svg, canvas, [data-no-ptr]")) return true;
+  if (target.closest("#pages, .sheet, .sheet-shade, .cmd, input, textarea, select, .session-track, svg, canvas, [data-no-ptr]")) return true;
   return ptrScrolledAncestor(target);
 }
 function ptrPaint(distance, armed, spinning) {
@@ -5804,7 +5843,7 @@ function bindPullToRefresh() {
 // ---------------------------------------------------------------------------------------------
 const FX_LEVELS = ["full", "calm", "off"];
 const FX_ORDER = ["overview", "log", "watchlist", "portfolio", "insights", "news", "settings"];
-const FX_PRESS = "button, .btn, .icon-link, #pages a, .chip, .metric, tr[data-key], .watch-row";
+const FX_PRESS = "button:not(.glance), .btn, .hbar, .icon-link, #pages a, .chip, .metric, tr[data-key], .watch-row";
 const FX_REVEAL = ".metric, .friday-card, .risk-card, .session-panel, .dashboard, .dash-card, .review, .fx-stats, .split > div, .book, .editor, .watch-panel, .port-panel, .port-card, .insights-page, .insight-card, .news-page, .news-col, .settings-page";
 const FX_TILES = ".metric, .insight-card, .theme-tile";
 const FX_PANELS = ".session-panel, .risk-card, .dashboard, .review, .book, .watch-panel, .port-panel, .news-page, .settings-page";
@@ -6059,6 +6098,7 @@ function bindScroll() {
   const update = () => {
     queued = false;
     const box = pageScroller();
+    showGlance(box.scrollTop > 220);
     const room = box.scrollHeight - box.clientHeight;
     $("nav-progress").style.setProperty("--done", String(room > 40 ? Math.min(1, Math.max(0, box.scrollTop / room)) : 0));
     if (fullFx()) $("ambient").style.setProperty("--sy", `${Math.max(-360, Math.round(box.scrollTop * -0.12))}px`);
@@ -6228,6 +6268,392 @@ async function startJournal() {
   setInterval(renderGreeting, 60000);
   setInterval(() => { if (!$("page-overview").hidden) loadRisk(false); }, 15000);
   if (deviceNotifyOn() && "serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+}
+
+function tickDeskClock() {
+  const clock = $("desk-clock");
+  if (!clock) return;
+  const now = new Date();
+  clock.dateTime = now.toISOString();
+  const label = clock.querySelector("span");
+  if (label) label.textContent = now.toLocaleTimeString();
+}
+
+// Go to a page, or redraw it when you're already there (the address doesn't change then, so nothing else would).
+function goPage(name) {
+  if (pageName() !== name) location.hash = name;
+  else showPage(name);
+}
+// Scroll to something on a page. The page itself opens first, and opening it goes to its top.
+function goTo(page, selector) {
+  if (pageName() !== page) location.hash = page;
+  setTimeout(() => {
+    const el = document.querySelector(selector);
+    if (!el) return;
+    el.scrollIntoView({ behavior: motionOn() ? "smooth" : "auto", block: "start" });
+    if (motionOn()) el.animate([{ outline: `2px solid ${paint("--brass")}`, outlineOffset: "0px" }, { outline: "2px solid transparent", outlineOffset: "8px" }], { duration: 900, delay: 450, easing: "ease-out" });
+  }, 60);
+}
+function goTrades({ day = "", status = "all" }) {
+  filters.day = day;
+  filters.status = status;
+  $("status-filter").value = status;
+  renderDayChip();
+  renderReview();
+  goPage("log");
+}
+function jumpTo(name) {
+  if (name === "today") return goTrades({ day: dayKey(Date.now() / 1000) });
+  if (name === "open") return goTrades({ status: "open" });
+  goTo("overview", { calendar: ".dashboard", review: ".review", sessions: ".session-panel" }[name]);
+}
+function goTrade(trade) {
+  setBook(trade.demo ? "demo" : "live");
+  goTrades({ day: dayKey(trade.close_time || trade.open_time) });
+  selectTrade(trade.key);
+}
+
+const CMD_ITEMS = [
+  { q: "dashboard overview home", label: "Dashboard", hint: "1", go: () => goPage("overview") },
+  { q: "trades log journal notes", label: "Trades", hint: "2", go: () => goPage("log") },
+  { q: "watchlist prices symbols", label: "Watchlist", hint: "3", go: () => goPage("watchlist") },
+  { q: "portfolio investments net worth", label: "Portfolio", hint: "4", go: () => goPage("portfolio") },
+  { q: "insights stats edge", label: "Insights", hint: "5", go: () => goPage("insights") },
+  { q: "news calendar headlines", label: "News", hint: "6", go: () => goPage("news") },
+  { q: "settings appearance theme", label: "Settings", hint: "", go: () => goPage("settings") },
+  { q: "today trades closed", label: "Today’s trades", hint: "", go: () => jumpTo("today") },
+  { q: "open trades floating", label: "Open trades", hint: "", go: () => jumpTo("open") },
+  { q: "calendar profit month", label: "Profit calendar", hint: "", go: () => jumpTo("calendar") },
+  { q: "review stats growth", label: "Review", hint: "", go: () => jumpTo("review") },
+  { q: "sessions london new york tokyo", label: "Market sessions", hint: "", go: () => jumpTo("sessions") },
+  { q: "notifications alerts bell", label: "Notification settings", hint: "", go: () => goTo("settings", "#settings-notify") },
+  { q: "risk limits drawdown", label: "Risk alerts", hint: "", go: () => goTo("settings", "#settings-risk") },
+];
+let cmdIndex = 0;
+let cmdFrom = null; // what had focus before the search opened
+function commandMatches(query) {
+  const q = query.trim().toLowerCase();
+  const items = CMD_ITEMS.filter((item) => {
+    if (item.label === "Portfolio" && me && !me.portfolio) return false;
+    return !q || item.q.includes(q) || item.label.toLowerCase().includes(q);
+  });
+  const found = q.length >= 2
+    ? state.trades.filter((trade) => `${trade.symbol} ${trade.account} ${trade.note || ""} ${(trade.tags || []).join(" ")}`.toLowerCase().includes(q)).slice(0, 6)
+    : q ? [] : state.trades.slice(0, 3);
+  found.forEach((trade) => items.push({
+    label: `${trade.symbol} ${trade.side}`,
+    hint: when(trade.close_time || trade.open_time),
+    value: amount("trades", trade.net, trade.currency),
+    tone: isHidden("trades") ? "" : tone(trade.net),
+    go: () => goTrade(trade),
+  }));
+  return items;
+}
+function renderCommand() {
+  const list = $("cmd-list");
+  const items = commandMatches($("cmd-q").value);
+  cmdIndex = Math.max(0, Math.min(cmdIndex, items.length - 1));
+  list.innerHTML = items.map((item, index) => `<li><button type="button" data-cmd="${index}" aria-selected="${index === cmdIndex}"><span>${esc(item.label)}</span><small>${esc(item.hint || "")}${item.value ? ` · <b class="${item.tone || ""}">${esc(item.value)}</b>` : ""}</small></button></li>`).join("")
+    || `<li><button type="button" disabled>Nothing matches</button></li>`;
+  list._items = items;
+  const on = list.querySelector('[aria-selected="true"]');
+  if (on) on.scrollIntoView({ block: "nearest" });
+}
+function openCommand() {
+  const box = $("cmd");
+  if (!box) return;
+  box.hidden = false;
+  $("cmd-q").value = "";
+  cmdIndex = 0;
+  renderCommand();
+  $("cmd-list").scrollTop = 0;
+  cmdFrom = document.activeElement;
+  $("cmd-q").focus();
+}
+function closeCommand() {
+  const box = $("cmd");
+  if (!box || box.hidden) return;
+  box.hidden = true;
+  if (cmdFrom && cmdFrom.isConnected) cmdFrom.focus({ preventScroll: true });
+}
+function runCommand(index) {
+  const items = ($("cmd-list") && $("cmd-list")._items) || [];
+  const item = items[index];
+  closeCommand();
+  if (item) item.go();
+}
+
+// ---- a slim bar once the header has scrolled away: the page, what matters now, and the way back up ----
+const PAGE_TITLES = { overview: "Dashboard", log: "Trades", watchlist: "Watchlist", portfolio: "Portfolio", insights: "Insights", news: "News", settings: "Settings" };
+function showGlance(on) {
+  const bar = $("glance");
+  bar.classList.toggle("on", on);
+  bar.tabIndex = on ? 0 : -1;
+  $("glance-page").textContent = PAGE_TITLES[pageName()];
+}
+function renderGlance(tiles) {
+  const short = { Equity: "Equity", Floating: "Floating", "Closed today": "Today" };
+  const several = tiles.filter((tile) => tile.hero).length > 1; // two currencies: only today's result fits
+  setHtml($("glance-figures"), tiles.filter((tile) => short[tile.label] && (!several || tile.id === "today")).map((tile) =>
+    `<span data-fig="${esc(short[tile.label])}">${short[tile.label]} <b class="${tile.tone || ""}">${esc(tile.show(tile.value))}</b></span>`).join(""));
+}
+// A figure that moved between refreshes glows green or red for a moment.
+function flashMove(el, value) {
+  const before = el._seen;
+  el._seen = value;
+  if (before == null || value == null || Math.abs(value - before) < 0.005 || !motionOn() || document.hidden || isHidden("balance")) return;
+  const colour = paint(value > before ? "--gain" : "--loss");
+  el.animate([{ textShadow: `0 0 18px ${colour}` }, { textShadow: "0 0 18px transparent" }], { duration: 1100, easing: "ease-out" });
+}
+
+// ---- phones: a trade opens in a sheet that slides up over the list; swipe it down to put it away ----
+function isPhone() { return matchMedia("(max-width: 720px)").matches; }
+let sheetHome = null; // where the trade panel sits on wide screens
+function openSheet() {
+  const sheet = $("editor");
+  if (sheetHome || !selectedTrade()) return;
+  sheetHome = sheet.parentElement;
+  const shade = document.createElement("div");
+  shade.id = "sheet-shade";
+  shade.className = "sheet-shade";
+  shade.addEventListener("click", closeSheet);
+  document.body.append(shade, sheet); // out of the scrolling page, so it can sit over the bottom bar
+  sheet.classList.add("sheet");
+  sheet.setAttribute("role", "dialog");
+  sheet.setAttribute("aria-label", "Trade details");
+  sheet.scrollTop = 0;
+  $("sheet-close").focus({ preventScroll: true });
+}
+async function closeSheet() {
+  if (!sheetHome) return;
+  if (dirty) {
+    try { await saveNote(); } catch (error) { $("save-state").textContent = "Save failed"; }
+    if (dirty) return; // not saved: stay open, so nothing typed is lost
+  }
+  const sheet = $("editor"), shade = $("sheet-shade"), home = sheetHome;
+  if (!home) return;
+  sheetHome = null;
+  const done = () => {
+    if (shade) shade.remove();
+    sheet.classList.remove("sheet");
+    sheet.removeAttribute("role");
+    sheet.removeAttribute("aria-label");
+    sheet.style.translate = "";
+    home.appendChild(sheet);
+  };
+  if (!motionOn()) return done();
+  if (shade) shade.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 220, fill: "forwards" });
+  sheet.animate([{ translate: sheet.style.translate || "0 0" }, { translate: "0 100%" }], { duration: 220, easing: "cubic-bezier(0.4, 0, 1, 1)" }).finished.then(done, done);
+}
+function bindSheet() {
+  const sheet = $("editor");
+  let from = null;
+  $("sheet-close").addEventListener("click", closeSheet);
+  sheet.addEventListener("touchstart", (event) => {
+    from = sheetHome && sheet.scrollTop <= 0 && !event.target.closest("input, textarea") ? { x: event.touches[0].clientX, y: event.touches[0].clientY, move: 0 } : null;
+  }, { passive: true });
+  sheet.addEventListener("touchmove", (event) => {
+    if (!from) return;
+    const dy = event.touches[0].clientY - from.y;
+    if (!from.move && (dy <= 0 || Math.abs(event.touches[0].clientX - from.x) > dy)) { from = null; return; }
+    if (event.cancelable) event.preventDefault();
+    from.move = Math.max(0, dy);
+    sheet.style.translate = `0 ${from.move}px`;
+  }, { passive: false });
+  const release = () => {
+    if (!from) return;
+    const { move } = from;
+    from = null;
+    if (move > 110) { closeSheet().then(() => { if (sheetHome) sheet.style.translate = ""; }); return; }
+    sheet.style.translate = "";
+    if (move && motionOn()) sheet.animate([{ translate: `0 ${move}px` }, { translate: "0 0" }], { duration: 260, easing: "cubic-bezier(0.2, 0.9, 0.3, 1.1)" });
+  };
+  sheet.addEventListener("touchend", release);
+  sheet.addEventListener("touchcancel", release);
+  window.addEventListener("hashchange", () => { if (pageName() !== "log") closeSheet(); });
+  matchMedia("(max-width: 720px)").addEventListener("change", (event) => { if (!event.matches) closeSheet(); });
+}
+
+// The coloured pill of a small switch ($ / %, calendar views, review charts) glides to the new choice.
+function bindSlidingPill() {
+  const tracks = ".mr-unit, .mr-views, .review-views";
+  document.addEventListener("click", (event) => {
+    const track = event.target.closest(tracks), pick = event.target.closest("button");
+    const before = track && pick && motionOn() && track.querySelector("button.on");
+    if (!before || before === pick) return;
+    const from = before.getBoundingClientRect();
+    requestAnimationFrame(() => {
+      const now = track.querySelector("button.on");
+      if (!now || now === before || !now.offsetParent) return;
+      const to = now.getBoundingClientRect(), box = track.getBoundingClientRect();
+      const pill = document.createElement("i");
+      pill.className = "slide-pill";
+      pill.style.cssText = `left:${to.left - box.left}px;top:${to.top - box.top}px;width:${to.width}px;height:${to.height}px`;
+      track.querySelectorAll(".slide-pill").forEach((old) => old.remove());
+      track.append(pill);
+      track.classList.add("sliding");
+      const done = () => { pill.remove(); if (!track.querySelector(".slide-pill")) track.classList.remove("sliding"); };
+      pill.animate([{ translate: `${from.left - to.left}px ${from.top - to.top}px`, width: `${from.width}px` }, { translate: "0 0", width: `${to.width}px` }], { duration: 300, easing: "cubic-bezier(0.2, 0.9, 0.3, 1.15)" }).finished.then(done, done);
+    });
+  }, true);
+}
+
+function bindFeel() {
+  bindSlidingPill();
+  bindSheet();
+  $("find").addEventListener("click", openCommand);
+  $("glance").addEventListener("click", () => pageScroller().scrollTo({ top: 0, behavior: motionOn() ? "smooth" : "auto" }));
+  // Day by day and the calendar point at each other; a bar opens what it stands for.
+  const pair = (day) => {
+    document.querySelectorAll(".echo").forEach((el) => el.classList.remove("echo"));
+    if (!day) return;
+    document.querySelectorAll(`#calendar [data-day="${day}"], #daily-bars [data-bar-day="${day}"]`).forEach((el) => el.classList.add("echo"));
+  };
+  for (const box of [$("daily-bars"), $("calendar")]) {
+    box.addEventListener("pointerover", (event) => {
+      if (event.pointerType !== "mouse") return;
+      const el = event.target.closest("[data-bar-day], [data-day]");
+      pair(el && (el.dataset.barDay || el.dataset.day));
+    });
+    box.addEventListener("pointerleave", () => pair(""));
+  }
+  $("daily-bars").addEventListener("click", (event) => {
+    const bar = event.target.closest("[data-bar-day]");
+    if (bar) goTrades({ day: bar.dataset.barDay });
+  });
+  const symbols = $("symbol-bars");
+  symbols.addEventListener("click", (event) => {
+    const row = event.target.closest("[data-bar-symbol]");
+    if (row) openSymbolTrades(row.dataset.barSymbol);
+  });
+  symbols.addEventListener("keydown", (event) => {
+    const row = event.target.closest("[data-bar-symbol]");
+    if (row && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); openSymbolTrades(row.dataset.barSymbol); }
+  });
+  // Settings: the section you're reading is marked in the list.
+  const links = [...document.querySelectorAll(".settings-jump a")];
+  let marked = null, waiting = false;
+  const mark = () => {
+    waiting = false;
+    if ($("page-settings").hidden) return;
+    const box = pageScroller();
+    const shown = links.filter((link) => !link.hidden);
+    const atEnd = box.scrollTop + box.clientHeight >= box.scrollHeight - 4;
+    const line = innerHeight * 0.3;
+    const now = atEnd ? shown[shown.length - 1] : shown.filter((link) => document.getElementById(link.getAttribute("href").slice(1)).getBoundingClientRect().top <= line).pop() || shown[0];
+    if (!now || now === marked) return;
+    marked = now;
+    links.forEach((link) => { link.classList.toggle("on", link === now); if (link === now) link.setAttribute("aria-current", "true"); else link.removeAttribute("aria-current"); });
+    const strip = now.parentElement;
+    if (strip.scrollWidth > strip.clientWidth) strip.scrollTo({ left: now.offsetLeft - strip.clientWidth / 2 + now.offsetWidth / 2, behavior: motionOn() ? "smooth" : "auto" });
+  };
+  const queue = () => { if (!waiting) { waiting = true; requestAnimationFrame(mark); } };
+  document.addEventListener("scroll", queue, { capture: true, passive: true });
+  window.addEventListener("hashchange", () => setTimeout(queue, 80));
+  queue();
+}
+
+function bindPlay() {
+  tickDeskClock();
+  setInterval(tickDeskClock, 1000);
+  document.querySelectorAll(".jump-strip [data-jump]").forEach((button) => {
+    button.addEventListener("click", () => jumpTo(button.dataset.jump));
+  });
+  const metrics = $("metrics");
+  if (metrics) {
+    metrics.addEventListener("click", (event) => {
+      const tile = event.target.closest(".metric");
+      if (!tile || event.target.closest("button")) return;
+      const id = tile.dataset.tile || "";
+      if (id === "open" || id.startsWith("floating")) jumpTo("open");
+      else if (id === "today") jumpTo("today");
+      else jumpTo("review");
+    });
+    metrics.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter" && event.key !== " ") return;
+      const tile = event.target.closest(".metric");
+      if (!tile || event.target !== tile) return;
+      event.preventDefault();
+      tile.click();
+    });
+  }
+  const paintMetricButtons = () => {
+    document.querySelectorAll("#metrics .metric").forEach((tile) => {
+      tile.tabIndex = 0;
+      if (!tile.classList.contains("hero")) tile.setAttribute("role", "button"); // Equity holds buttons of its own
+      const id = tile.dataset.tile || "";
+      tile.title = id === "open" || id.startsWith("floating") ? "Open trades" : id === "today" ? "Today’s trades" : "Review";
+    });
+  };
+  paintMetricButtons();
+  new MutationObserver(paintMetricButtons).observe($("metrics"), { childList: true });
+
+  const cmd = $("cmd");
+  if (cmd) {
+    $("cmd-q").addEventListener("input", () => { cmdIndex = 0; renderCommand(); });
+    $("cmd-list").addEventListener("click", (event) => {
+      const button = event.target.closest("[data-cmd]");
+      if (button) runCommand(Number(button.dataset.cmd));
+    });
+    cmd.addEventListener("click", (event) => { if (event.target === cmd) closeCommand(); });
+  }
+  document.addEventListener("keydown", (event) => {
+    const typing = ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName);
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+      event.preventDefault();
+      if ($("cmd") && !$("cmd").hidden) closeCommand();
+      else openCommand();
+      return;
+    }
+    if (event.key === "Escape") {
+      if (!$("cmd").hidden) { closeCommand(); return; }
+      closeSheet();
+      if ($("help-pop")) $("help-pop").hidden = true;
+      return;
+    }
+    if ($("cmd") && !$("cmd").hidden) {
+      const items = $("cmd-list")._items || [];
+      if (event.key === "ArrowDown") { event.preventDefault(); cmdIndex = Math.min(items.length - 1, cmdIndex + 1); renderCommand(); }
+      if (event.key === "ArrowUp") { event.preventDefault(); cmdIndex = Math.max(0, cmdIndex - 1); renderCommand(); }
+      if (event.key === "Enter") { event.preventDefault(); runCommand(cmdIndex); }
+      return;
+    }
+    if (typing) return;
+    if (event.key === "?" || (event.shiftKey && event.key === "/")) {
+      event.preventDefault();
+      const help = $("help-pop");
+      if (help) help.hidden = !help.hidden;
+      return;
+    }
+    const pages = { 1: "overview", 2: "log", 3: "watchlist", 4: "portfolio", 5: "insights", 6: "news" };
+    if (pages[event.key] && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      if (pages[event.key] === "portfolio" && me && !me.portfolio) return;
+      location.hash = pages[event.key];
+    }
+  });
+
+  document.querySelectorAll(".settings-jump a").forEach((link) => {
+    link.addEventListener("click", (event) => {
+      const id = link.getAttribute("href").slice(1);
+      const target = document.getElementById(id);
+      if (!target) return;
+      event.preventDefault();
+      target.scrollIntoView({ behavior: motionOn() ? "smooth" : "auto", block: "start" });
+    });
+  });
+  bindFeel();
+  const syncSettingsJump = () => {
+    const wraps = { "set-devices": "network-section", "set-users": "users-section", "set-friday": "friday-section", "set-backup": "backup-section" };
+    document.querySelectorAll(".settings-jump a").forEach((link) => {
+      const wrap = wraps[link.getAttribute("href").slice(1)];
+      link.hidden = Boolean(wrap && $(wrap) && $(wrap).hidden);
+    });
+  };
+  syncSettingsJump();
+  ["network-section", "users-section", "friday-section", "backup-section", "page-settings"].forEach((id) => {
+    const el = $(id);
+    if (el) new MutationObserver(syncSettingsJump).observe(el, { attributes: true, attributeFilter: ["hidden"] });
+  });
 }
 
 startJournal();
