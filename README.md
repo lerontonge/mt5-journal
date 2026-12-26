@@ -110,6 +110,12 @@ Nothing leaves your computer except the price lookups for your investments. Pass
 - You get a notification (bell, Telegram or ntfy) with what was done. Each run and each decision is logged in `data/logs/friday.log`.
 - MetaTrader only accepts these orders while its **Algo Trading** button is on. If the Journal wasn't running at the chosen time, it still runs until 5:00 PM New York.
 
+### Getting around
+- **Quick search:** the magnifier at the top, or **Ctrl + K**, finds pages, settings and trades. Press **?** for the other keys.
+- **Summary bar:** once you scroll down, a slim bar keeps the page name, floating profit and today's result in view. Tap it to go back to the top.
+- **On a phone,** tapping a trade opens it in a sheet over the list. Swipe the sheet down to close it; your note is saved first.
+- **Charts lead to trades:** click a bar in Day by day, or a row in By symbol, to see the trades behind it.
+
 ### Settings
 - Themes: Dracula, Desk, Nord, Aurora and AMOLED Black, plus four Material You themes (Lavender, Ocean, Forest, Coral), each with dark and light modes (AMOLED Black is dark only).
 - The look follows Android's Material 3 Expressive design: a navigation rail on wide screens and a bottom navigation bar on phones, rounded cards, pill buttons that morph when pressed, and springy motion.

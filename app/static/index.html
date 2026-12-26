@@ -263,7 +263,7 @@
     </script>
     <link
       rel="stylesheet"
-      href="/styles.css?v=62"
+      href="/styles.css?v=65"
     />
   </head>
   <body>
@@ -424,7 +424,17 @@
     <div class="wrap">
       <header>
         <div class="head-main">
+          <p
+            id="session-date"
+            class="head-kicker"
+          ></p>
           <h1>Trading Journal</h1>
+          <time
+            id="desk-clock"
+            class="desk-clock"
+            datetime=""
+            ><i aria-hidden="true"></i><span>Live</span></time
+          >
         </div>
         <div class="header-side">
           <div
@@ -465,6 +475,15 @@
           </p>
         </div>
         <div class="head-icons">
+          <button
+            type="button"
+            id="find"
+            class="icon-link"
+            aria-label="Search pages, settings and trades"
+            title="Search (Ctrl K)"
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="M20.5 20.5L16 16" /></svg>
+          </button>
           <div class="bell-wrap">
             <button
               type="button"
@@ -545,6 +564,16 @@
         hidden
       ></p>
 
+      <button
+        type="button"
+        id="glance"
+        class="glance"
+        aria-label="Back to the top"
+        tabindex="-1"
+      >
+        <strong id="glance-page"></strong><span id="glance-figures" class="glance-figures"></span>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 14l6-6 6 6" /></svg>
+      </button>
       <div id="page-overview">
         <div class="page-bar">
           <p
@@ -588,6 +617,41 @@
             data-eye-page="overview"
           ></button>
         </div>
+        <div
+          class="jump-strip"
+          aria-label="Jump to"
+        >
+          <button
+            type="button"
+            data-jump="today"
+          >
+            Today’s trades
+          </button>
+          <button
+            type="button"
+            data-jump="open"
+          >
+            Open trades
+          </button>
+          <button
+            type="button"
+            data-jump="calendar"
+          >
+            Calendar
+          </button>
+          <button
+            type="button"
+            data-jump="review"
+          >
+            Review
+          </button>
+          <button
+            type="button"
+            data-jump="sessions"
+          >
+            Sessions
+          </button>
+        </div>
         <section
           id="friday-card"
           class="friday-card"
@@ -605,10 +669,6 @@
           aria-label="Risk today"
           hidden
         ></section>
-        <div
-          id="session-date"
-          class="session-date"
-        ></div>
         <section
           class="session-panel"
           aria-label="Forex trading sessions"
@@ -756,6 +816,17 @@
                 <span><i class="neg"></i>Negative</span>
                 <span><i class="none"></i>No activity</span>
               </p>
+            </div>
+            <div class="dash-charts">
+              <article class="dash-card">
+                <h3>Day by day</h3>
+                <div id="daily-bars" data-anim></div>
+              </article>
+              <article class="dash-card">
+                <h3>By symbol</h3>
+                <div id="symbol-bars" data-anim></div>
+              </article>
+            </div>
               <article class="dash-card cumulative-card">
                 <div class="chart-heading">
                   <h3>Cumulative</h3>
@@ -779,17 +850,6 @@
                   ></div>
                 </div>
               </article>
-            </div>
-            <div class="dash-charts">
-              <article class="dash-card">
-                <h3>Day by day</h3>
-                <div id="daily-bars" data-anim></div>
-              </article>
-              <article class="dash-card">
-                <h3>By symbol</h3>
-                <div id="symbol-bars" data-anim></div>
-              </article>
-            </div>
           </div>
         </section>
 
@@ -1029,6 +1089,7 @@
         hidden
       >
         <div class="page-bar">
+          <h2 class="page-title">Trades</h2>
           <button
             type="button"
             class="eye-btn"
@@ -1130,11 +1191,20 @@
             id="editor"
             class="editor"
           >
+            <button
+              type="button"
+              id="sheet-close"
+              class="sheet-close"
+              aria-label="Close trade details"
+            ></button>
             <div
               id="editor-empty"
               class="empty"
             >
-              Select a trade to write it up.
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z" /><path d="M13.5 6.5l4 4" /></svg>
+              <strong>Pick a trade</strong>
+              <span>Its details, rating, tags and notes open here.</span>
+              <span class="key-hint"><kbd>J</kbd> <kbd>K</kbd> move through the list</span>
             </div>
             <form
               id="editor-form"
@@ -1383,13 +1453,6 @@
         id="page-insights"
         hidden
       >
-        <div class="page-bar">
-          <button
-            type="button"
-            class="eye-btn"
-            data-eye-page="insights"
-          ></button>
-        </div>
         <section class="insights-page">
           <div class="insights-heading">
             <div>
@@ -1415,6 +1478,11 @@
                 id="insights-count"
                 class="sub"
               ></span>
+              <button
+                type="button"
+                class="eye-btn"
+                data-eye-page="insights"
+              ></button>
             </div>
           </div>
           <div class="insights-grid">
@@ -1447,7 +1515,7 @@
               <h3>Lot Size</h3>
               <div id="lot-insight" data-anim></div>
             </article>
-            <article class="insight-card insight-wide">
+            <article class="insight-card">
               <h3>Profit / Loss by Tag</h3>
               <p class="sub">
                 From your trade notes. A trade with two tags counts in both.
@@ -1983,6 +2051,7 @@
         hidden
       >
         <div class="page-bar">
+          <h2 class="page-title">Settings</h2>
           <button
             type="button"
             class="eye-btn"
@@ -1990,7 +2059,21 @@
           ></button>
         </div>
         <section class="settings-page">
-          <div>
+          <nav
+            class="settings-jump"
+            aria-label="Settings sections"
+          >
+            <a href="#set-account">Account</a>
+            <a href="#set-devices">Devices</a>
+            <a href="#set-users">Users</a>
+            <a href="#set-friday">Friday</a>
+            <a href="#settings-notify">Alerts</a>
+            <a href="#settings-risk">Risk</a>
+            <a href="#set-backup">Backup</a>
+            <a href="#set-look">Look</a>
+            <a href="#set-privacy">Privacy</a>
+          </nav>
+          <div id="set-account">
             <h2>Your Account</h2>
             <p class="sub">
               Signed in as <strong id="me-name"></strong
@@ -2086,7 +2169,7 @@
             hidden
           >
             <div class="settings-divider"></div>
-            <div>
+            <div id="set-devices">
               <h2>Open on Other Devices</h2>
               <p class="sub">Private links that only your own devices can open.</p>
             </div>
@@ -2100,7 +2183,7 @@
             hidden
           >
             <div class="settings-divider"></div>
-            <div>
+            <div id="set-users">
               <h2>Users</h2>
               <p class="sub">
                 Who can sign in, and which trading accounts each person sees.
@@ -2190,7 +2273,7 @@
             hidden
           >
             <div class="settings-divider"></div>
-            <div>
+            <div id="set-friday">
               <h2>Friday Close-out</h2>
               <p class="sub">
                 Before the weekend: delete pending orders and close trades in
@@ -2528,7 +2611,7 @@
             hidden
           >
             <div class="settings-divider"></div>
-            <div>
+            <div id="set-backup">
               <h2>Backup & Restore</h2>
               <p class="sub">
                 Everything the Journal keeps that MetaTrader can't give back:
@@ -2596,7 +2679,7 @@
             aria-label="Trading accounts and terminals"
           ></section>
           <div class="settings-divider"></div>
-          <div>
+          <div id="set-look">
             <h2>Appearance</h2>
             <p class="sub">Theme, display mode and font.</p>
           </div>
@@ -2696,7 +2779,7 @@
             </div>
           </div>
           <div class="settings-divider"></div>
-          <div>
+          <div id="set-privacy">
             <h2>Visibility</h2>
             <p class="sub">
               The eye button on each page hides its amounts. Choose exactly what
@@ -2844,6 +2927,48 @@
       class="toasts"
       role="status"
     ></div>
-    <script src="/app.js?v=70"></script>
+    <div
+      id="cmd"
+      class="cmd"
+      hidden
+    >
+      <div
+        class="cmd-card"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="cmd-title"
+      >
+        <p
+          id="cmd-title"
+          class="head-kicker"
+        >
+          Jump anywhere
+        </p>
+        <input
+          id="cmd-q"
+          type="search"
+          placeholder="Pages, settings, trades…"
+          autocomplete="off"
+        />
+        <ul
+          id="cmd-list"
+          class="cmd-list"
+        ></ul>
+        <p class="cmd-hint">Enter to open · Esc to close · ? for shortcuts</p>
+      </div>
+    </div>
+    <div
+      id="help-pop"
+      class="help-pop"
+      hidden
+    >
+      <h2>Shortcuts</h2>
+      <p><kbd>⌘</kbd>/<kbd>Ctrl</kbd> <kbd>K</kbd> search</p>
+      <p><kbd>1</kbd>–<kbd>6</kbd> pages</p>
+      <p><kbd>J</kbd> <kbd>K</kbd> next / previous trade</p>
+      <p><kbd>?</kbd> this help</p>
+      <p><kbd>Esc</kbd> close</p>
+    </div>
+    <script src="/app.js?v=73"></script>
   </body>
 </html>
