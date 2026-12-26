@@ -27,7 +27,7 @@ from app.discovery import discover
 from app.investments import InvestStore, install_error_handler, make_router as make_invest_router
 from app.store import JournalStore
 from app.watchlist import WatchlistStore
-from app import weekend
+from app import weekend, widget
 from app.settings import SettingsStore
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -177,6 +177,10 @@ def _snapshots() -> dict[str, dict]:
 def startup() -> None:
     global supervisor
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    try:
+        widget_key.ensure()
+    except OSError:
+        log.exception("the widget key could not be saved")  # /api/widget stays closed; the rest works
     supervisor = Supervisor()
     supervisor.start()
     if RESTORED:
@@ -198,6 +202,7 @@ KNOWN_TERMINALS = DATA / "known-terminals.json"
 STARTED_AT = time.time()
 archive = Archive(DATA / "archive")  # accounts and trade history, kept while terminals are closed
 users = auth.UserStore(DATA)
+widget_key = widget.WidgetKey(DATA)
 notes_store = NotifyStore(DATA / "journal.sqlite")
 OPEN_API = {"/api/auth/me", "/api/auth/login", "/api/auth/setup", "/api/auth/logout"}
 
@@ -209,9 +214,12 @@ def settings_for(user: dict) -> SettingsStore:
 
 @app.middleware("http")
 async def require_sign_in(request: Request, call_next):
-    """Every /api/ call needs a signed-in user, except signing in itself."""
+    """Every /api/ call needs a signed-in user, except signing in itself and the widget (which has a key)."""
     path = request.url.path
-    if path.startswith("/api/") and path not in OPEN_API:
+    if path == widget.PATH:  # the desktop widget: its own key, which nothing else here accepts
+        if not widget_key.matches(request.headers.get(widget.HEADER)):
+            return JSONResponse({"detail": "Wrong or missing widget key"}, status_code=401)
+    elif path.startswith("/api/") and path not in OPEN_API:
         user = users.user_for(request.cookies.get(auth.COOKIE))
         if user is None:
             return JSONResponse({"detail": "Sign in to the journal"}, status_code=401)
@@ -749,6 +757,13 @@ def state(request: Request) -> dict:
     result["server"] = {"started_at": STARTED_AT, "pid": os.getpid()}
     result["notifications"] = notes_store.summary(user)
     return result
+
+
+@app.get(widget.PATH)
+def get_widget(response: Response) -> dict:
+    """Totals only, for a desktop widget. The key is checked in require_sign_in."""
+    response.headers["Cache-Control"] = "no-store"
+    return widget.build_widget(_full_state(), invest.transactions(), invest.prices(), time.time())
 
 
 def _touch_watch() -> None:

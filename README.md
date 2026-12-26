@@ -128,6 +128,11 @@ Nothing leaves your computer except the price lookups for your investments. Pass
 - Layouts for phone screens, an app icon, and *Add to Home Screen* or *Install app* support.
 - **Pull to refresh:** pull down from the top of any page to reload it.
 
+### Desktop widget
+- `GET /api/widget` gives a widget on another PC your totals as JSON: balance, equity, open profit and closed results (today, this week, this month; bots and manual apart) per currency, live and demo apart, plus investments. No account numbers, names or single trades.
+- It needs the header `X-Widget-Key`. The Journal makes the key when it starts and keeps it in `data/widget-key.txt`. The key opens nothing else. For a new one, delete the file and restart the Journal.
+- Days and weeks are the calendar's: midnight on this PC, weeks from Sunday. An investment's change today is its profit since midnight; money you put in or take out does not count.
+
 ## Installation
 
 You need:
@@ -188,6 +193,7 @@ Delete or rename `mt5-weekend.ps1`, then restart the Journal.
 | `data/archive/` | Saved copy of each account and its deal history |
 | `data/settings/` | Each user's display settings, shared by all their devices |
 | `data/watchlist.json` | Watchlist symbols |
+| `data/widget-key.txt` | Key for the desktop widget (not included in backups) |
 | `data/risk.json`, `data/alerts-state.json` | Risk limits, and which alerts and reports have been sent |
 | `data/backups/` | Your data as it was before each restore |
 | `data/known-terminals.json` | Terminals seen logged in, used for the offline warning |
