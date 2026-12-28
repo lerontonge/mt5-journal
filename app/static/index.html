@@ -2543,8 +2543,8 @@
           <div class="settings-row">
             <span
               >Daily report<small
-                >Monday to Friday: the day's result, best and worst trade,
-                open trades and balance</small
+                >Monday to Friday: result, closed trades, and each account's
+                balance before and after</small
               ></span
             >
             <button
@@ -2569,10 +2569,22 @@
           </div>
           <div class="settings-row">
             <label for="nt-report-time"
-              >Report time<small>This PC's clock</small></label
+              >Daily report time<small
+                >This PC's clock. Before noon, it covers the day before</small
+              ></label
             >
             <input
               id="nt-report-time"
+              type="time"
+              step="60"
+            />
+          </div>
+          <div class="settings-row">
+            <label for="nt-weekly-time"
+              >Weekly report time<small>Fridays, this PC's clock</small></label
+            >
+            <input
+              id="nt-weekly-time"
               type="time"
               step="60"
             />

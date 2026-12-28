@@ -17,6 +17,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field, field_validator
 
 from app.archive import Archive
+from app.brokerclock import BrokerClock
 from app import auth, backup, export, network, tls
 from app.alerts import Alerts
 from app.friday import FridayCloseout
@@ -415,6 +416,7 @@ class NotifyPrefsIn(BaseModel):
     daily_report: bool | None = None
     weekly_report: bool | None = None
     report_time: str | None = None
+    weekly_time: str | None = None
     news_alert: bool | None = None
     news_minutes: int | None = None
     news_currencies: list[str] | None = None
@@ -596,10 +598,12 @@ def _full_state() -> dict:
     return result
 
 
-watcher = Watcher(notes_store, users, _full_state, DATA / "notify-seen.json")
+broker_clock = BrokerClock(QUOTES_DIR, DATA / "broker-clock.json")
+watcher = Watcher(notes_store, users, _full_state, DATA / "notify-seen.json", offsets=broker_clock.offsets)
 friday = FridayCloseout(DATA, _snapshots, notes_store, watcher)
 kill_switch = KillSwitch(DATA, _full_state, _snapshots)
-alerts = Alerts(notes_store, users, _full_state, DATA, push=lambda note_id: watcher.push(note_id), news_feed=news_feed)
+alerts = Alerts(notes_store, users, _full_state, DATA, push=lambda note_id: watcher.push(note_id), news_feed=news_feed,
+                offsets=broker_clock.offsets, deals=archive.deals)
 
 
 # --- risk limits ---------------------------------------------------------------------------------

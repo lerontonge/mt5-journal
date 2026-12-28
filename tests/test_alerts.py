@@ -1,10 +1,12 @@
+import json
 from datetime import datetime, timedelta, timezone
 
 import pytest
 
 from app.alerts import Alerts, RiskLimits
 from app.auth import UserStore
-from app.notify import NotifyStore
+from app.brokerclock import BrokerClock
+from app.notify import NotifyStore, _clock, render
 
 TZ = timezone(timedelta(hours=-4))  # La Paz
 
@@ -214,7 +216,7 @@ def test_extra_prefs_are_checked(world):
     store = world["store"]
     uid = world["admin"]["id"]
     prefs = store.prefs(uid)
-    assert prefs["risk"] is True and prefs["daily_report"] is False and prefs["report_time"] == "18:00" and prefs["news_currencies"] == ["USD"]
+    assert prefs["risk"] is True and prefs["daily_report"] is False and prefs["report_time"] == "00:00" and prefs["weekly_time"] == "18:00" and prefs["news_currencies"] == ["USD"]
     with pytest.raises(ValueError):
         store.set_prefs(uid, {"report_time": "25:00"})
     with pytest.raises(ValueError):
@@ -222,3 +224,115 @@ def test_extra_prefs_are_checked(world):
     out = store.set_prefs(uid, {"news_currencies": ["eur", "XXX", "USD"], "closed": False})
     assert out["news_currencies"] == ["USD", "EUR"] and out["closed"] is False
     assert store.prefs(uid)["news_currencies"] == ["USD", "EUR"]
+
+
+def test_midnight_report_covers_the_day_that_ended(world):
+    a, state, now, store = world["alerts"], world["state"], world["now"], world["store"]
+    admin = world["admin"]["id"]
+    store.set_prefs(admin, {"daily_report": True, "weekly_report": True})
+    assert store.extra(admin)["report_time"] == "00:00" and store.extra(admin)["weekly_time"] == "18:00"
+    state["accounts"][0].update(balance=10_170.0, equity=10_170.0)
+    late = {**closed("1:2", 1, 100, at(2026, 12, 17, 23, 30)), "side": "long", "volume": 0.5, "open_time": at(2026, 12, 17, 21, 18),
+            "open_price": 2650.1, "close_price": 2652.1, "exit": "take profit", "commission": -2.0, "r": 1.5}
+    state["trades"] = [
+        closed("1:0", 1, 40, at(2026, 12, 16, 23, 59)),  # the day before
+        late,
+        closed("1:3", 1, -30, at(2026, 12, 17, 9), "NAS100"),
+        closed("1:4", 1, 60, at(2026, 12, 18, 1)),  # already the next day
+    ]
+    deals = {1: [
+        {"time": at(2026, 12, 17, 9), "type": 1, "profit": -30.0},
+        {"time": at(2026, 12, 17, 12), "type": 2, "profit": 500.0},
+        {"time": at(2026, 12, 17, 13), "type": 3, "profit": 999.0},  # credit is not balance
+        {"time": at(2026, 12, 17, 23, 30), "type": 1, "profit": 102.0, "commission": -2.0},
+        {"time": at(2026, 12, 18, 1), "type": 1, "profit": 60.0},
+    ]}
+    a.deals = lambda login: deals.get(login, [])
+    now[0] = at(2026, 12, 17, 23, 59)
+    assert len(a.check()) == 1 and titles(world)[0] == "Daily report · Wed Dec 16: +$40.00"
+    now[0] = at(2026, 12, 18, 0, 0) + 30  # the last deals are still coming in
+    assert a.check() == []
+    now[0] = at(2026, 12, 18, 9)  # the PC was asleep at midnight: still about Thursday only
+    assert len(a.check()) == 1
+    row = store._rows()[0]
+    user = world["users"].get(admin)
+    assert render(row, user)["title"] == "Daily report · Thu Dec 17: +$70.00"
+    account = row["data"]["accounts"]["1"]
+    assert (account["start"], account["balance"], account["cash"]) == (9540.0, 10110.0, 500.0)
+    assert render(row, user, detail=True)["body"].split("\n\n") == [
+        "2 trades closed: 1 won, 1 lost (50% won)\nAverage win +$100.00 · Average loss -$30.00 · Profit factor 3.33\n"
+        "Best XAUUSD +$100.00 · Worst NAS100 -$30.00\nCommission, swap and fees -$2.00 (already in the result)\n"
+        "Total balance $14,540.00 → $15,110.00 (+0.48%)",
+        "By symbol\nXAUUSD +$100.00 (1 trade, 1 won)\nNAS100 -$30.00 (1 trade, 0 won)",
+        "1 Main\n+$70.00 · 2 trades, 1 won\nBalance $9,540.00 → $10,110.00 (+0.73%)\nDeposits and withdrawals +$500.00",
+        "2 Prop\nNo trades closed\nBalance $5,000.00 → $5,000.00",
+        f"Closed trades · 1 Main\n{_clock(at(2026, 12, 17, 9))} NAS100 -$30.00\n{_clock(at(2026, 12, 17, 23, 30))} XAUUSD +$100.00\n"
+        "   Long 0.5 lot · 2,650.10 → 2,652.10 · 2h 12m · take profit · +1.50R",
+    ]
+    assert a.check() == []  # once
+    now[0] = at(2026, 12, 18, 18)
+    assert len(a.check()) == 1 and titles(world)[0].startswith("Weekly report")  # still Friday evening
+    now[0] = at(2026, 12, 19, 0, 1)
+    assert len(a.check()) == 1 and titles(world)[0] == "Daily report · Fri Dec 18: +$60.00"  # Friday's, sent on Saturday
+    for day in (20, 21):  # nothing about Saturday or Sunday
+        now[0] = at(2026, 12, day, 0, 5)
+        assert a.check() == []
+    state["trades"].append(closed("1:9", 1, 7, at(2026, 12, 20, 20)))
+    now[0] = at(2026, 12, 22, 0, 5)
+    a.check()
+    assert titles(world)[0] == "Daily report · Mon Dec 21: +$7.00"  # Sunday evening belongs to Monday
+
+
+def test_a_brokers_clock_does_not_move_a_trade_to_the_next_day(world):
+    a, state, now, store = world["alerts"], world["state"], world["now"], world["store"]
+    store.set_prefs(world["admin"]["id"], {"daily_report": True})
+    a.offsets = lambda: {"1": 7200}
+    state["trades"] = [
+        closed("1:1", 1, 10, at(2026, 12, 18, 1)),  # stamped 1 AM Friday by the broker: 11 PM Thursday here
+        closed("1:2", 1, 99, at(2026, 12, 17, 1)),  # 11 PM Wednesday
+    ]
+    now[0] = at(2026, 12, 18, 0, 1)
+    assert len(a.check()) == 1
+    assert titles(world)[0] == "Daily report · Thu Dec 17: +$10.00"
+
+
+def test_an_account_closed_for_the_weekend_stays_in_the_balance(world):
+    a, state = world["alerts"], world["state"]
+    user = world["users"].get(world["admin"]["id"])
+    state["accounts"][0].update(live=False, seen_at=at(2026, 12, 18, 17, 50))
+    state["accounts"][1].update(live=False, seen_at=at(2026, 11, 1, 9))  # not used for weeks
+    assert list(a.summary(state, user, at(2026, 12, 18, 0), at(2026, 12, 19, 0))) == ["1"]
+
+
+def test_old_report_time_becomes_midnight_for_the_daily_one(world):
+    store, uid = world["store"], world["admin"]["id"]
+
+    def saved(data):
+        store._conn.execute("INSERT OR REPLACE INTO notify_extra VALUES (?, ?)", (uid, json.dumps(data)))
+        return store.extra(uid)
+
+    old = saved({"daily_report": True, "report_time": "18:00"})
+    assert (old["report_time"], old["weekly_time"]) == ("00:00", "18:00")
+    chosen = saved({"daily_report": True, "report_time": "20:30"})  # picked on purpose: both stay
+    assert (chosen["report_time"], chosen["weekly_time"]) == ("20:30", "20:30")
+    store.set_prefs(uid, {"report_time": "18:00"})  # and 6 PM can be chosen again
+    assert store.extra(uid)["report_time"] == "18:00"
+
+
+def test_broker_clock(tmp_path):
+    now = at(2026, 12, 17, 12)
+    quotes = tmp_path / "quotes"
+    quotes.mkdir()
+
+    def write(tick, quiet, connected=True):
+        snap = {"connected": connected, "updated_at": now, "account": {"login": 5}, "quotes": {
+            "A": {"tick_time": tick, "quiet_for": quiet}, "STALE": {"tick_time": now - 9 * 86400, "quiet_for": None}}}
+        (quotes / "a.json").write_text(json.dumps(snap))
+
+    clock = BrokerClock(quotes, tmp_path / "broker-clock.json")
+    write(now - 3600, 900)  # an old price says nothing about the clock
+    assert clock.offsets() == {}
+    write(now + 7198, 0.4)
+    assert clock.offsets() == {"5": 7200}
+    write(now, 0.4, connected=False)
+    assert BrokerClock(quotes, tmp_path / "broker-clock.json").offsets() == {"5": 7200}  # remembered
