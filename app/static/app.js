@@ -2399,7 +2399,10 @@ function renderSessionClocks() {
   const localHour=now.getHours()+now.getMinutes()/60;
   const nowTime=new Intl.DateTimeFormat(undefined,{hour:"2-digit",minute:"2-digit",hour12:true}).format(now);
   const dateLine=$("session-date");
-  if (dateLine) dateLine.textContent=new Intl.DateTimeFormat(undefined,{weekday:"long",month:"long",day:"numeric"}).format(now);
+  if (dateLine) {
+    dateLine.textContent=new Intl.DateTimeFormat(undefined,{weekday:"long",month:"long",day:"numeric"}).format(now);
+    dateLine.dataset.short=new Intl.DateTimeFormat(undefined,{weekday:"short",month:"short",day:"numeric"}).format(now); // Slate shows this one on phones
+  }
   const labelOffset=window.matchMedia("(max-width: 800px)").matches?95:118;
   $("session-market-status").textContent=forexWeekend(now)?`Forex market · Weekend closure · reopens ${forexReopenText(now)}`:`${openCount} of ${SESSION_DEFS.length} markets open`;
   const WINDOW = 24 * 3600000;
