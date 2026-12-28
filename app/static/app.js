@@ -46,7 +46,7 @@ function syncThemeColor() {
 
 function syncAppearance() {
   if (!$("theme-grid")) return;
-  const theme = document.documentElement.dataset.theme || "scifi";
+  const theme = document.documentElement.dataset.theme || "slate";
   const fontSelect = $("font-select");
   if (fontSelect) fontSelect.value = document.documentElement.dataset.font || "manrope";
   document.querySelectorAll("#mode-switch button").forEach((button) => {
@@ -63,6 +63,7 @@ function syncAppearance() {
 function setAppearance(theme, mode) {
   document.documentElement.dataset.theme = theme;
   document.documentElement.dataset.mode = theme === "amoled" ? "dark" : mode;
+  document.documentElement.dataset.font = savedFont() || defaultFont(theme);
   localStorage.setItem("journal-theme", theme);
   localStorage.setItem("journal-mode", mode);
   dashStamp = "";
@@ -74,6 +75,13 @@ function setAppearance(theme, mode) {
 }
 // Font choice only restyles the page; the SVG charts inherit it, so nothing needs redrawing.
 const FONT_CHOICES = ["manrope", "jakarta", "plex", "grotesk", "sora", "inter", "system"];
+// Until a font is picked, Slate uses the PC's own Segoe UI (like the desktop widgets) and the other themes use Manrope.
+function savedFont() {
+  let font = null;
+  try { font = localStorage.getItem("journal-font"); } catch (error) {}
+  return FONT_CHOICES.includes(font) ? font : null;
+}
+function defaultFont(theme) { return theme === "slate" ? "system" : "manrope"; }
 function setFont(font) {
   if (!FONT_CHOICES.includes(font)) font = "manrope";
   document.documentElement.dataset.font = font;
@@ -4419,7 +4427,7 @@ function bind() {
     const button = event.target.closest("button[data-mode]");
     if (!button || button.disabled) return;
     if (button.dataset.mode === document.documentElement.dataset.mode) return;
-    spreadFrom(event, () => setAppearance(document.documentElement.dataset.theme || "scifi", button.dataset.mode));
+    spreadFrom(event, () => setAppearance(document.documentElement.dataset.theme || "slate", button.dataset.mode));
   });
   $("review-period").addEventListener("click", (event) => {
     const button = event.target.closest("button[data-period]");
@@ -6315,6 +6323,7 @@ const FX_PANELS = ".session-panel, .risk-card, .dashboard, .review, .book, .watc
 function fxLevel() { return document.documentElement.dataset.fx || "full"; }
 function motionOn() { return MOTION && fxLevel() !== "off"; }
 function fullFx() { return fxLevel() === "full"; }
+function quietFx() { return document.documentElement.dataset.theme === "slate"; } // Slate keeps motion short: small fades, no confetti
 
 function setHtml(el, html) {
   if (el._html === html && el.childNodes.length) return;
@@ -6413,7 +6422,7 @@ let bits = [];
 let bitsCanvas = null;
 let bitsAt = 0;
 function burst(x, y, count, power = 1) {
-  if (!fullFx() || document.hidden) return;
+  if (!fullFx() || quietFx() || document.hidden) return;
   const colors = ["--brass", "--gain", "--open", "--growth", "--ink"].map(paint);
   for (let i = 0; i < count; i += 1) {
     const angle = Math.random() * Math.PI * 2, speed = (90 + Math.random() * 260) * power;
@@ -6540,7 +6549,8 @@ function armReveal(name) {
       const el = entry.target;
       revealer.unobserve(el);
       el.classList.remove("fx-wait");
-      el.animate([{ opacity: 0, translate: "0 26px" }, { opacity: 1, translate: "0 0" }], { duration: 520, delay: Math.min(index, 8) * 45, easing: "cubic-bezier(0.2, 0.9, 0.3, 1)", fill: "backwards" });
+      if (quietFx()) el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200, easing: "ease-out" });
+      else el.animate([{ opacity: 0, translate: "0 26px" }, { opacity: 1, translate: "0 0" }], { duration: 520, delay: Math.min(index, 8) * 45, easing: "cubic-bezier(0.2, 0.9, 0.3, 1)", fill: "backwards" });
       el.querySelectorAll("[data-anim]").forEach((box) => { if (!box.closest(".fx-wait")) animateChart(box); });
     });
   }, { rootMargin: "0px 0px -6% 0px" });
@@ -6551,8 +6561,9 @@ function wave(items, step) {
   [...items].slice(0, 45).forEach((el, index) => el.animate([{ opacity: 0, translate: "0 10px" }, { opacity: 1, translate: "0 0" }], { duration: 320, delay: index * step, easing: "ease-out", fill: "backwards" }));
 }
 function waveCalendar(direction) {
-  if (!motionOn()) return;
+  if (!motionOn() || (quietFx() && !direction)) return;
   $("calendar").querySelectorAll(".day, .wk-cell").forEach((el, index) => {
+    if (quietFx()) { el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 180, easing: "ease-out" }); return; }
     const order = direction < 0 ? 40 - index : index;
     el.animate([{ opacity: 0, transform: `translateX(${direction * 26}px) scale(0.86)` }, { opacity: 1, transform: "none" }], { duration: 340, delay: Math.max(0, order) * 9, easing: "cubic-bezier(0.2, 0.9, 0.3, 1.2)", fill: "backwards" });
   });
@@ -6623,7 +6634,7 @@ function bindHover() {
 }
 
 // ---- themes: pick one from small previews; the new colours spread out from your tap ----
-const THEMES = [["scifi", "Sci-Fi"], ["dracula", "Dracula"], ["desk", "Desk"], ["nord", "Nord"], ["aurora", "Aurora"], ["amoled", "AMOLED Black"], ["material", "Lavender"], ["ocean", "Ocean"], ["forest", "Forest"], ["coral", "Coral"]];
+const THEMES = [["slate", "Slate"], ["scifi", "Sci-Fi"], ["dracula", "Dracula"], ["desk", "Desk"], ["nord", "Nord"], ["aurora", "Aurora"], ["amoled", "AMOLED Black"], ["material", "Lavender"], ["ocean", "Ocean"], ["forest", "Forest"], ["coral", "Coral"]];
 function themeColors(theme, mode) {
   const key = theme === "amoled" ? `[data-theme="amoled"]` : `[data-theme="${theme}"][data-mode="${mode}"]`;
   for (const sheet of document.styleSheets) {
