@@ -521,7 +521,7 @@ def connect_telegram(request: Request) -> dict:
     name = " ".join(part for part in (chat.get("first_name"), chat.get("last_name")) if part) or chat.get("username") or "you"
     notes_store.set_telegram(user_id, enabled=True, bot=found["bot"], chat_id=str(chat["id"]), chat_name=name)
     try:
-        send_telegram(tg["token"], str(chat["id"]), "Journal connected", "You'll get a message here each time a closed trade changes your balance.")
+        send_telegram(tg["token"], str(chat["id"]), "✅ Journal connected", "You'll get a message here each time a closed trade changes your balance.")
     except Exception as error:  # noqa: BLE001
         raise HTTPException(status_code=502, detail=f"Connected, but the first message failed: {error}")
     return notes_store.telegram(user_id)
@@ -533,7 +533,7 @@ def test_telegram(request: Request) -> dict:
     if not (tg["token"] and tg["chat_id"]):
         raise HTTPException(status_code=400, detail="Connect Telegram first")
     try:
-        send_telegram(tg["token"], tg["chat_id"], "Test notification", "Notifications from the Journal are working.")
+        send_telegram(tg["token"], tg["chat_id"], "🔔 Test notification", "Notifications from the Journal are working.")
     except Exception as error:  # noqa: BLE001
         raise HTTPException(status_code=502, detail=f"Telegram: {error}")
     return {"ok": True}

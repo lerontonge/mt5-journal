@@ -6,7 +6,7 @@ import pytest
 from app.alerts import Alerts, RiskLimits
 from app.auth import UserStore
 from app.brokerclock import BrokerClock
-from app.notify import NotifyStore, _clock, render
+from app.notify import NotifyStore, render
 
 TZ = timezone(timedelta(hours=-4))  # La Paz
 
@@ -259,15 +259,17 @@ def test_midnight_report_covers_the_day_that_ended(world):
     assert render(row, user)["title"] == "Daily report · Thu Dec 17: +$70.00"
     account = row["data"]["accounts"]["1"]
     assert (account["start"], account["balance"], account["cash"]) == (9540.0, 10110.0, 500.0)
-    assert render(row, user, detail=True)["body"].split("\n\n") == [
-        "2 trades closed: 1 won, 1 lost (50% won)\nAverage win +$100.00 · Average loss -$30.00 · Profit factor 3.33\n"
-        "Best XAUUSD +$100.00 · Worst NAS100 -$30.00\nCommission, swap and fees -$2.00 (already in the result)\n"
-        "Total balance $14,540.00 → $15,110.00 (+0.48%)",
-        "By symbol\nXAUUSD +$100.00 (1 trade, 1 won)\nNAS100 -$30.00 (1 trade, 0 won)",
-        "1 Main\n+$70.00 · 2 trades, 1 won\nBalance $9,540.00 → $10,110.00 (+0.73%)\nDeposits and withdrawals +$500.00",
-        "2 Prop\nNo trades closed\nBalance $5,000.00 → $5,000.00",
-        f"Closed trades · 1 Main\n{_clock(at(2026, 12, 17, 9))} NAS100 -$30.00\n{_clock(at(2026, 12, 17, 23, 30))} XAUUSD +$100.00\n"
-        "   Long 0.5 lot · 2,650.10 → 2,652.10 · 2h 12m · take profit · +1.50R",
+    full = render(row, user, detail=True)
+    assert full["title"] == "📅 Daily report · Thu Dec 17: +$70.00"
+    assert full["body"].split("\n") == [
+        "📊 2 trades · 1 won, 1 lost (50%)",
+        "🏆 Best XAUUSD +$100.00",
+        "👎 Worst NAS100 -$30.00",
+        "💰 $14,540.00 → $15,110.00 (+0.48%)",
+        "🏦 Deposits and withdrawals +$500.00",
+        "",
+        "🟢 Main: +$70.00 · $10,110.00",
+        "⚪ Prop: no trades · $5,000.00",
     ]
     assert a.check() == []  # once
     now[0] = at(2026, 12, 18, 18)
