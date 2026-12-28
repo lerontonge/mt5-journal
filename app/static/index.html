@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html
   lang="en"
-  data-theme="dracula"
+  data-theme="scifi"
   data-mode="dark"
 >
   <head>
@@ -13,7 +13,7 @@
     <title>Journal</title>
     <meta
       name="theme-color"
-      content="#282a36"
+      content="#050a14"
     />
     <meta
       name="mobile-web-app-capable"
@@ -214,7 +214,7 @@
         });
       })();
       (function () {
-        var themes = { dracula: 1, desk: 1, nord: 1, aurora: 1, amoled: 1, material: 1, ocean: 1, forest: 1, coral: 1 };
+        var themes = { scifi: 1, dracula: 1, desk: 1, nord: 1, aurora: 1, amoled: 1, material: 1, ocean: 1, forest: 1, coral: 1 };
         var fonts = {
           manrope: 'Manrope-Variable.woff2',
           jakarta: 'PlusJakartaSans-Variable.woff2',
@@ -224,7 +224,7 @@
           inter: 'Inter-Regular.woff',
           system: '',
         };
-        var theme = 'dracula';
+        var theme = 'scifi';
         var mode = 'dark';
         try {
           var savedTheme = localStorage.getItem('journal-theme');
@@ -263,7 +263,7 @@
     </script>
     <link
       rel="stylesheet"
-      href="/styles.css?v=67"
+      href="/styles.css?v=68"
     />
   </head>
   <body>
@@ -555,6 +555,31 @@
               d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"
             /></svg
         ></a>
+        </div>
+        <div
+          id="hud"
+          class="hud"
+          role="group"
+          aria-label="System status"
+        >
+          <span
+            id="hud-server"
+            class="hud-pill"
+            data-state="wait"
+            ><i aria-hidden="true"></i><small>Server</small><b>Connecting…</b></span
+          >
+          <span
+            id="hud-session"
+            class="hud-pill"
+            data-state="wait"
+            ><i aria-hidden="true"></i><small>Session</small><b>—</b></span
+          >
+          <span
+            id="hud-account"
+            class="hud-pill"
+            data-state="wait"
+            ><i aria-hidden="true"></i><small>Account</small><b>—</b></span
+          >
         </div>
       </header>
       <p
@@ -2982,6 +3007,6 @@
       <p><kbd>?</kbd> this help</p>
       <p><kbd>Esc</kbd> close</p>
     </div>
-    <script src="/app.js?v=75"></script>
+    <script src="/app.js?v=76"></script>
   </body>
 </html>

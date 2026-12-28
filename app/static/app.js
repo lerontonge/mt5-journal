@@ -43,7 +43,7 @@ function syncThemeColor() {
 
 function syncAppearance() {
   if (!$("theme-grid")) return;
-  const theme = document.documentElement.dataset.theme || "dracula";
+  const theme = document.documentElement.dataset.theme || "scifi";
   const fontSelect = $("font-select");
   if (fontSelect) fontSelect.value = document.documentElement.dataset.font || "manrope";
   document.querySelectorAll("#mode-switch button").forEach((button) => {
@@ -4337,7 +4337,7 @@ function bind() {
     const button = event.target.closest("button[data-mode]");
     if (!button || button.disabled) return;
     if (button.dataset.mode === document.documentElement.dataset.mode) return;
-    spreadFrom(event, () => setAppearance(document.documentElement.dataset.theme || "dracula", button.dataset.mode));
+    spreadFrom(event, () => setAppearance(document.documentElement.dataset.theme || "scifi", button.dataset.mode));
   });
   $("review-period").addEventListener("click", (event) => {
     const button = event.target.closest("button[data-period]");
@@ -6376,7 +6376,7 @@ function bindHover() {
 }
 
 // ---- themes: pick one from small previews; the new colours spread out from your tap ----
-const THEMES = [["dracula", "Dracula"], ["desk", "Desk"], ["nord", "Nord"], ["aurora", "Aurora"], ["amoled", "AMOLED Black"], ["material", "Lavender"], ["ocean", "Ocean"], ["forest", "Forest"], ["coral", "Coral"]];
+const THEMES = [["scifi", "Sci-Fi"], ["dracula", "Dracula"], ["desk", "Desk"], ["nord", "Nord"], ["aurora", "Aurora"], ["amoled", "AMOLED Black"], ["material", "Lavender"], ["ocean", "Ocean"], ["forest", "Forest"], ["coral", "Coral"]];
 function themeColors(theme, mode) {
   const key = theme === "amoled" ? `[data-theme="amoled"]` : `[data-theme="${theme}"][data-mode="${mode}"]`;
   for (const sheet of document.styleSheets) {
@@ -6436,8 +6436,29 @@ function bindTitle() {
     title.querySelectorAll(".ltr").forEach((el, index) => el.animate([{ translate: "0 0" }, { translate: "0 -9px", color: paint("--brass") }, { translate: "0 0" }], { duration: 460, delay: index * 28, easing: "ease-in-out" }));
   });
 }
+// ---- Sci-Fi's status strip: server, session and account pills that repeat what the page already works out ----
+function bindHud() {
+  const pill = (id, state_, text, title) => {
+    const el = $(id), label = el.querySelector("b");
+    if (el.dataset.state !== state_) el.dataset.state = state_;
+    if (label.textContent !== text) label.textContent = text;
+    if (el.title !== title) el.title = title;
+  };
+  const sync = () => {
+    const live = $("server-live"), status = $("status"), session = $("session-market-status").textContent;
+    pill("hud-server", live.dataset.state, $("server-live-text").textContent.replace(/^Server /, ""), live.title);
+    pill("hud-session", /^0 |Weekend/.test(session) ? "wait" : "live", session.replace(/^Forex market · /, "") || "—", "");
+    const text = status.textContent.trim();
+    const trouble = status.classList.contains("status-warn");
+    pill("hud-account", trouble ? "slow" : / live$/.test(text) ? "live" : "wait", text, status.title);
+  };
+  const watch = new MutationObserver(sync);
+  ["server-live", "status", "session-market-status"].forEach((id) => watch.observe($(id), { attributes: true, childList: true, characterData: true, subtree: true }));
+  sync();
+}
 function bindEffects() {
   bindTitle();
+  bindHud();
   bindHover();
   bindScroll();
   bindCalendarSwipe();
