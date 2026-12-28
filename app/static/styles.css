@@ -3285,6 +3285,50 @@ html[data-theme="scifi"][data-fx="off"] :is(.w-bid b, .w-ask b, .watch-live i, .
   html[data-theme="scifi"] .dow { font-size: 0; }
 }
 
+/* --- Review queue, quick filters, bot names, Insights period ------------------------------------------------- */
+.review-queue > .sub { margin: 4px 0 0; }
+.rq-count { margin-left: auto; color: var(--muted); font-size: 13px; font-weight: 650; }
+.rq-list { display: grid; margin-top: 10px; }
+button.rq-row { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(84px, auto); gap: 4px 16px; align-items: center; width: 100%; padding: 10px 8px; border: 0; border-top: 1px solid color-mix(in srgb, var(--line) 70%, transparent); border-radius: 0; background: transparent; box-shadow: none; color: var(--ink); font-weight: 500; text-align: left; }
+button.rq-row:hover { background: var(--m-hover); filter: none; }
+.rq-what { min-width: 0; }
+.rq-what small { display: block; overflow: hidden; color: var(--muted); font-size: 12px; font-weight: 450; text-overflow: ellipsis; white-space: nowrap; }
+.rq-gaps { color: var(--muted); font-size: 12px; }
+.rq-row > b { text-align: right; font-variant-numeric: tabular-nums; }
+.rq-row > b.gain { color: var(--gain); }
+.rq-row > b.loss { color: var(--loss); }
+.rq-links { margin-top: 10px; }
+.trade-flags { padding: 10px 12px; border-bottom: 1px solid color-mix(in srgb, var(--line) 70%, transparent); }
+.facts-note { margin: -4px 0 4px; font-size: 12px; }
+.editor-actions { flex-wrap: wrap; }
+.bot-name { display: block; max-width: 160px; overflow: hidden; color: var(--muted); font-size: 12px; font-weight: 450; text-overflow: ellipsis; white-space: nowrap; }
+html[data-mode="light"] .custom-period input { color-scheme: light; }
+.insights-period .custom-period label { align-items: flex-start; }
+.insights-period { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; margin: 0 0 14px; }
+.r-tables { margin-top: 14px; column-gap: 32px; }
+.r-tables .ins-table { margin-top: 0; }
+.bot-rows { display: grid; gap: 0; margin-top: 8px; }
+.bot-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 260px) auto; gap: 8px 12px; align-items: center; padding: 10px 0; border-top: 1px solid color-mix(in srgb, var(--line) 70%, transparent); }
+.bot-row:first-child { border-top: 0; }
+.bot-row-text { min-width: 0; }
+.bot-row-text b { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.bot-row-text .demo-tag { margin-left: 8px; }
+.bot-row-text small { display: block; color: var(--muted); font-size: 12px; }
+.bot-row input { width: 100%; min-width: 0; }
+@media (max-width: 720px) {
+  button.rq-row { grid-template-columns: minmax(0, 1fr) auto; padding: 10px 2px; }
+  .rq-gaps { grid-area: 2 / 1; }
+  .rq-row > b { grid-area: 1 / 2; }
+  .r-tables .r-risk { display: none; } /* so the bot table fits; the average is above */
+  .r-tables td:first-child { white-space: normal; }
+  .custom-period { flex-direction: row; }
+  .custom-period label { flex: 1 1 0; flex-direction: column; align-items: stretch; min-width: 0; }
+  .custom-period input { min-width: 0; -webkit-appearance: none; appearance: none; }
+  .bot-name { display: none; } /* the row's second line has it */
+  .bot-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .bot-row-text { grid-column: 1 / -1; }
+}
+
 /* =================================================================================================
    Slate (the default): the Rainmeter panels on the Slate wallpaper. Dark translucent cards with 16px
    corners and a hairline edge, small labels, semibold figures. Everything here is scoped to

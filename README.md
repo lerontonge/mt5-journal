@@ -9,6 +9,7 @@ Nothing leaves your computer except the price lookups for your investments. Pass
 ### Dashboard
 - Equity up front with its last 30 days as money or a percentage (deposits and withdrawals excluded), and cards for balance, floating P/L, closed profit and open trades, with a switch for All accounts or a single account number.
 - **Server status** pill: online, slow or offline, the Journal's uptime, and how many terminals are live.
+- **Review Queue:** closed trades still missing a note, a tag or a rating, newest first. Tap one to open it, then *Next to review* saves it and opens the next. The counts below the list open all of them on Trades.
 - Month **calendar** of daily closed profit, with today outlined. Click a day to list its trades.
 - Daily profit bars, a cumulative profit line, and results by symbol.
 - **Review** for a day, last week, last month, 90 days, past year or any custom range: growth and drawdown chart, gain (deposits excluded), drawdown, profit factor and Myfxbook-style trade statistics.
@@ -18,7 +19,10 @@ Nothing leaves your computer except the price lookups for your investments. Pass
 ### Trades
 - Every round-trip trade, filterable by date range and status (open or closed), with entry, exit, size, costs and net result.
 - Notes, tags and a 1–5 rating for each trade, saved in `data/journal.sqlite`. While tagging, the tags you've used before are offered as chips.
-- **Filter by tag** (or *Untagged*), and **export** the list as shown to **CSV** or **Excel** (.xlsx, with a frozen header and filters).
+- **Stop-loss and take-profit stay on closed trades:** the last levels the trade had, and the first ones it was opened with.
+- **Initial risk** is what the first stop would have lost, before costs. The **R-multiple** is the net result divided by that risk (+2R earned twice what was risked). A trade that had no stop when it opened, or whose first stop isn't known, shows a dash.
+- **Quick filters:** No note, Unrated, Wins, Losses, Bot and Manual. They work together (*Losses* + *No note*), and with the range, status, tag and search.
+- **Filter by tag** (or *Untagged*), and **export** the list as shown to **CSV** or **Excel** (.xlsx, with a frozen header and filters). The export has the stops, targets, initial risk, R-multiple and bot name too.
 
 ### Watchlist
 - Live prices from your terminals for the symbols you trade plus any you add, with change, spread and day range. The refresh rate is adjustable.
@@ -35,6 +39,8 @@ Nothing leaves your computer except the price lookups for your investments. Pass
 - **Net Worth** = investments + cash + MetaTrader trading balance. Also shown: unrealized and realized profit, cost, a value-over-time chart, per-currency tabs and a list of all transactions.
 
 ### Insights
+- Covers **all time, a day, last week, last month, 90 days, the past year or custom dates**. Every card follows the period.
+- **Risk and R-multiples:** average and total R, average win and loss in R, average initial risk, how results spread from below −1R to above 2R, and R by symbol and by bot.
 - Profit by weekday, trading session and time of day.
 - Long vs short, overall and per symbol.
 - **Hold time:** winners vs losers, and results by holding period.
@@ -57,7 +63,7 @@ Nothing leaves your computer except the price lookups for your investments. Pass
 - Only the terminals it closed are reopened, with their charts, bots and AutoTrading setting as you left them.
 - A terminal in a folder with "demo" in its name (such as `MetaTrader 5_Demo_1`) is left out of the weekend pause and the Friday close-out.
 - Open positions stay open at the broker over the weekend. Close them yourself first if you don't want to hold them.
-- If a terminal that was live before is offline while the market is open, the header turns red: *MetaTrader offline: 75099405*.
+- If a terminal that was live before is offline while the market is open, the header turns red: *MetaTrader offline: 12345678*.
 - Activity is logged to `data/logs/mt5-weekend.log`.
 
 ### Data that stays
@@ -93,7 +99,7 @@ Nothing leaves your computer except the price lookups for your investments. Pass
 - Each kind is switched on or off per user in Settings → Notifications, and goes wherever your notifications go (Telegram included).
 
 ### Backup and restore
-- Settings → Backup & Restore (admins): **Download** a .zip of everything MetaTrader can't give back (users and PINs, settings, notes and tags, notifications and Telegram, portfolio, watchlist, risk limits, saved history).
+- Settings → Backup & Restore (admins): **Download** a .zip of everything MetaTrader can't give back (users and PINs, settings, notes and tags, stops and bot names, notifications and Telegram, portfolio, watchlist, risk limits, saved history).
 - **Restore** checks the file first and saves your current data to `data/backups/` before anything changes. The restore finishes the next time the Journal starts: double-click `restart-journal.bat`.
 - On a new PC: install the Journal, start it once, restore the backup, then run `restart-journal.bat`.
 
@@ -131,9 +137,10 @@ Nothing leaves your computer except the price lookups for your investments. Pass
 - **Charts lead to trades:** click a bar in Day by day, or a row in By symbol, to see the trades behind it.
 
 ### Settings
-- Themes: Dracula, Desk, Nord, Aurora and AMOLED Black, plus four Material You themes (Lavender, Ocean, Forest, Coral), each with dark and light modes (AMOLED Black is dark only).
-- The look follows Android's Material 3 Expressive design: a navigation rail on wide screens and a bottom navigation bar on phones, rounded cards, pill buttons that morph when pressed, and springy motion.
-- Fonts: Manrope, Plus Jakarta Sans, IBM Plex Sans, Space Grotesk, Sora, Inter or the system font. All are bundled, so nothing loads from the internet.
+- **Bot Names** (admins): give each magic number a name. Trades, Review, Insights, search and exports show it, for every user.
+- Themes: Slate (the default in a new browser: dark translucent panels, with the pages in a bar at the top on wide screens), Sci-Fi, Dracula, Desk, Nord, Aurora and AMOLED Black, plus four Material You themes (Lavender, Ocean, Forest, Coral), each with dark and light modes (AMOLED Black is dark only).
+- Apart from Slate and Sci-Fi, which have their own shapes, the look follows Android's Material 3 Expressive design: a navigation rail on wide screens and a bottom navigation bar on phones, rounded cards, pill buttons that morph when pressed, and springy motion.
+- Fonts: Manrope, Plus Jakarta Sans, IBM Plex Sans, Space Grotesk, Sora, Inter or the system font. Slate uses the system font until you pick another. The named fonts are bundled, so nothing loads from the internet.
 - **Effects:** Full, Calm or Off. Full adds hover light and tilt, tap ripples, scroll animations, and confetti when a trade closes in profit while the Journal is open. Devices set to reduce motion start with effects off.
 - Per-group controls for hiding amounts. Percentages stay visible.
 - **Settings follow you across devices:** they are saved on the Journal server per user, so your PC, phone and any other browser share them. The selected account stays per device.
@@ -202,7 +209,7 @@ Delete or rename `mt5-weekend.ps1`, then restart the Journal.
 
 | Path | What it holds |
 |---|---|
-| `data/journal.sqlite` | Trade notes, tags and ratings; Portfolio transactions and prices; notifications |
+| `data/journal.sqlite` | Trade notes, tags and ratings; stop-loss and take-profit levels; bot names; Portfolio transactions and prices; notifications |
 | `data/users.json`, `data/sessions.json` | Users (PINs stored only as salted hashes) and sign-ins |
 | `data/archive/` | Saved copy of each account and its deal history |
 | `data/settings/` | Each user's display settings, shared by all their devices |

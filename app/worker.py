@@ -17,12 +17,15 @@ from app.quotes import QuoteBoard, watch_symbols
 from app.algo import AlgoButton
 from app.killswitch import run_kill
 from app.procs import terminal_running
+from app.stops import StopTracker, opening_levels
 from app.trading import commands_dir, process_commands
 from app.watchlist import load as load_watchlist
 
 LOOKBACK_DAYS = 365 * 5
 POLL_SECONDS = 2
 HISTORY_SECONDS = 20
+ORDERS_FULL_SECONDS = 600  # all of the order history is read this often (a terminal that just opened may not have it all yet)...
+ORDERS_BACK_DAYS = 3  # ...and only this far back in between
 QUOTE_ACTIVE_SECONDS = 1.0  # prices refresh this often while the Watchlist page is open
 QUOTE_IDLE_SECONDS = 4.0  # ...and this often when nobody is looking
 WATCHING_SECONDS = 20  # the page counts as open if the server saw it ask for prices this recently
@@ -102,6 +105,9 @@ def run(terminal_path: str, snap_path: Path, label: str, quotes_path: Path | Non
     heartbeat = quotes_path.parent / ".watching" if quotes_path is not None else None
     command_folder = commands_dir(snap_path)
     button = AlgoButton(mt5, terminal_path)
+    stops = StopTracker()
+    last_orders = 0.0
+    account = None
 
     while True:
         error = None
@@ -120,6 +126,7 @@ def run(terminal_path: str, snap_path: Path, label: str, quotes_path: Path | Non
                     time.sleep(3)
                     continue
                 connected = True
+                last_orders = 0.0
 
             info = mt5.account_info()
             if info is None:
@@ -132,7 +139,15 @@ def run(terminal_path: str, snap_path: Path, label: str, quotes_path: Path | Non
 
             now = time.time()
             if now - last_snapshot >= POLL_SECONDS - 0.05:
-                positions = [_pick(item, POSITION_FIELDS) for item in (mt5.positions_get() or [])]
+                if account != (info.login, info.server):
+                    account = (info.login, info.server)
+                    stops.account(account)
+                    last_orders = 0.0
+                    last_history = 0.0
+                found = mt5.positions_get()
+                positions = [_pick(item, POSITION_FIELDS) for item in (found or [])]
+                if found is not None:
+                    stops.look(positions, now)
                 if now - last_history >= HISTORY_SECONDS:
                     start = datetime.now() - timedelta(days=LOOKBACK_DAYS)
                     end = datetime.now() + timedelta(days=1)
@@ -142,11 +157,16 @@ def run(terminal_path: str, snap_path: Path, label: str, quotes_path: Path | Non
                         last_history = now
                     else:
                         error = _error(mt5.last_error())
+                    full = now - last_orders >= ORDERS_FULL_SECONDS
+                    orders = mt5.history_orders_get(start if full else datetime.now() - timedelta(days=ORDERS_BACK_DAYS), end)
+                    if orders is not None:
+                        stops.orders(opening_levels(orders))
+                        last_orders = now if full else last_orders
 
                 _write(
                     snap_path,
                     # The kill switch shows these two: is Algo Trading on, and how many pending orders.
-                    {**_payload(label, terminal_path, True, error, _pick(info, ACCOUNT_FIELDS), positions, deals), "algo": button.on(), "orders": mt5.orders_total()},
+                    {**_payload(label, terminal_path, True, error, _pick(info, ACCOUNT_FIELDS), positions, deals), "algo": button.on(), "orders": mt5.orders_total(), "stops": stops.snapshot()},
                 )
                 last_snapshot = now
 
