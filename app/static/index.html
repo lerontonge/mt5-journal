@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html
   lang="en"
-  data-theme="scifi"
+  data-theme="slate"
   data-mode="dark"
 >
   <head>
@@ -13,7 +13,7 @@
     <title>Journal</title>
     <meta
       name="theme-color"
-      content="#050a14"
+      content="#080a12"
     />
     <meta
       name="mobile-web-app-capable"
@@ -214,7 +214,7 @@
         });
       })();
       (function () {
-        var themes = { scifi: 1, dracula: 1, desk: 1, nord: 1, aurora: 1, amoled: 1, material: 1, ocean: 1, forest: 1, coral: 1 };
+        var themes = { slate: 1, scifi: 1, dracula: 1, desk: 1, nord: 1, aurora: 1, amoled: 1, material: 1, ocean: 1, forest: 1, coral: 1 };
         var fonts = {
           manrope: 'Manrope-Variable.woff2',
           jakarta: 'PlusJakartaSans-Variable.woff2',
@@ -224,7 +224,7 @@
           inter: 'Inter-Regular.woff',
           system: '',
         };
-        var theme = 'scifi';
+        var theme = 'slate';
         var mode = 'dark';
         try {
           var savedTheme = localStorage.getItem('journal-theme');
@@ -242,7 +242,7 @@
           if (/^(full|calm|off)$/.test(savedFx)) fx = savedFx;
         } catch (error) {}
         document.documentElement.dataset.fx = fx;
-        var font = 'manrope';
+        var font = theme === 'slate' ? 'system' : 'manrope'; // Slate uses the PC's own Segoe UI until a font is picked
         try {
           var savedFont = localStorage.getItem('journal-font');
           if (Object.prototype.hasOwnProperty.call(fonts, savedFont))
@@ -263,7 +263,7 @@
     </script>
     <link
       rel="stylesheet"
-      href="/styles.css?v=68"
+      href="/styles.css?v=69"
     />
   </head>
   <body>
@@ -3007,6 +3007,6 @@
       <p><kbd>?</kbd> this help</p>
       <p><kbd>Esc</kbd> close</p>
     </div>
-    <script src="/app.js?v=76"></script>
+    <script src="/app.js?v=77"></script>
   </body>
 </html>
