@@ -138,10 +138,10 @@ Nothing leaves your computer except the price lookups for your investments. Pass
 
 ### Settings
 - **Bot Names** (admins): give each magic number a name. Trades, Review, Insights, search and exports show it, for every user.
-- Themes: Slate (the default in a new browser: dark translucent panels, with the pages in a bar at the top on wide screens), Sci-Fi, Dracula, Desk, Nord, Aurora and AMOLED Black, plus four Material You themes (Lavender, Ocean, Forest, Coral), each with dark and light modes (AMOLED Black is dark only).
-- Apart from Slate and Sci-Fi, which have their own shapes, the look follows Android's Material 3 Expressive design: a navigation rail on wide screens and a bottom navigation bar on phones, rounded cards, pill buttons that morph when pressed, and springy motion.
-- Fonts: Manrope, Plus Jakarta Sans, IBM Plex Sans, Space Grotesk, Sora, Inter or the system font. Slate uses the system font until you pick another. The named fonts are bundled, so nothing loads from the internet.
-- **Effects:** Full, Calm or Off. Full adds hover light and tilt, tap ripples, scroll animations, and confetti when a trade closes in profit while the Journal is open. Devices set to reduce motion start with effects off.
+- Themes: Slate (the default in a new browser), Sci-Fi, Dracula, Desk, Nord, Aurora and AMOLED Black, plus Lavender, Ocean, Forest and Coral, each with dark and light modes (AMOLED Black is dark only).
+- Every theme shares one look and differs only in its colours: translucent panels over a wave background, with the pages in a bar at the top on wide screens and at the bottom on phones.
+- Fonts: Manrope, Plus Jakarta Sans, IBM Plex Sans, Space Grotesk, Sora, Inter or the system font. The system font is used until you pick another. The named fonts are bundled, so nothing loads from the internet.
+- **Effects:** Full, Calm or Off. Full adds hover effects, tap ripples and scroll animations. Devices set to reduce motion start with effects off.
 - Per-group controls for hiding amounts. Percentages stay visible.
 - **Settings follow you across devices:** they are saved on the Journal server per user, so your PC, phone and any other browser share them. The selected account stays per device.
 
