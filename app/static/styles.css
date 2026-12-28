@@ -2405,6 +2405,7 @@ html[data-fx="off"] :is(#page-overview, #page-log, #page-news, #page-insights, #
 @media (max-width: 999.98px) { .toasts { left: 12px; right: 12px; bottom: calc(var(--navbar-h) + var(--safe-b) + 12px); align-items: center; } }
 
 /* The heading's letters, and the name in the greeting */
+.ltr-word { display: inline-block; white-space: nowrap; }
 .ltr { display: inline-block; transition: translate 0.35s var(--m-spring), color 0.35s; }
 .greet-splash .ltr { animation: greetUp 0.6s calc(0.12s + var(--n) * 0.05s) var(--m-spring) both; }
 html[data-fx="off"] .greet-splash .ltr { animation: none; }
@@ -3273,9 +3274,11 @@ html[data-theme="scifi"][data-fx="off"] :is(.w-bid b, .w-ask b, .watch-live i, .
 
 /* --- Phones -------------------------------------------------------------------------------------------------------------------------- */
 @media (max-width: 720px) {
-  html[data-theme="scifi"] h1 { font-size: 21px; letter-spacing: 0.05em; }
+  html[data-theme="scifi"] h1 { font-size: 19px; letter-spacing: 0.03em; }
   html[data-theme="scifi"] :is(h2, .page-title) { font-size: 15px; }
-  html[data-theme="scifi"] .hud-pill { padding: 4px 9px; }
+  html[data-theme="scifi"] .hud-pill { padding: 4px 9px; gap: 7px; font-size: 11px; }
+  .hud-pill small { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } /* the values say enough; the names are still read aloud */
+  .hud-pill { position: relative; }
   html[data-theme="scifi"] .editor.sheet { border-radius: 14px 14px 0 0; }
   html[data-theme="scifi"] #pages.pages { background: color-mix(in srgb, var(--bg) 97%, transparent); }
   html[data-theme="scifi"] .bell-panel { top: calc(80px + var(--safe-t) * 1.2); }
@@ -3676,3 +3679,11 @@ html[data-theme="slate"][data-fx="off"] :is(.w-bid b, .w-ask b, .boot-bar i, .lo
 }
 
 html[data-theme="slate"] tr.selected td { border-radius: 0; }
+
+/* --- Phone header: four account buttons fill two even rows (or one, in Slate) instead of leaving one alone --------- */
+@media (max-width: 720px) {
+  #account-switch .switch-btn:first-child:nth-last-child(4), #account-switch .switch-btn:first-child:nth-last-child(4) ~ .switch-btn { flex-basis: calc(50% - 6px); }
+  html[data-theme="slate"] .head-main { column-gap: 8px; }
+  html[data-theme="slate"] .desk-clock { gap: 5px; }
+  html[data-theme="slate"] #account-switch .switch-btn:first-child:nth-last-child(4), html[data-theme="slate"] #account-switch .switch-btn:first-child:nth-last-child(4) ~ .switch-btn { flex-basis: auto; padding-inline: 6px; }
+}

@@ -6436,7 +6436,11 @@ function bindCalendarSwipe() {
 }
 
 function letters(text) {
-  return Array.from(text).map((char, index) => (char === " " ? " " : `<span class="ltr" aria-hidden="true" style="--n:${index}">${esc(char)}</span>`)).join("");
+  let index = -1; // each word is one box, so a narrow screen can only break the line between words
+  return text.split(" ").map((word) => {
+    index += 1;
+    return `<span class="ltr-word">${Array.from(word).map((char) => `<span class="ltr" aria-hidden="true" style="--n:${index++}">${esc(char)}</span>`).join("")}</span>`;
+  }).join(" ");
 }
 function bindTitle() {
   const title = document.querySelector("header h1");
