@@ -5,6 +5,7 @@ const filters = {
   q: "",
   day: "",
   tag: "",
+  flags: new Set(), // the quick filters: nonote, unrated, wins, losses, bot, manual
 };
 
 const view = (() => {
@@ -14,6 +15,8 @@ const view = (() => {
     ? { year: saved[0], month: saved[1] } : { year: now.getFullYear(), month: now.getMonth() };
 })();
 let reviewPeriod = ["day","week","month","d90","year","custom"].includes(localStorage.getItem("journal-review-period")) ? localStorage.getItem("journal-review-period") : "month";
+const INSIGHT_PERIODS = ["all", "day", "week", "month", "d90", "year", "custom"];
+let insightPeriod = INSIGHT_PERIODS.includes(localStorage.getItem("journal-insights-period")) ? localStorage.getItem("journal-insights-period") : "all";
 let chartModel = null;
 
 function paint(name) {
@@ -258,6 +261,8 @@ function setBook(name) {
   filters.account = bookAccount[book];
   filters.day = "";
   filters.tag = "";
+  setFlags([]);
+  queueOpen = false;
   selectedKey = null;
   dirty = false;
   dashStamp = ""; tableStamp = ""; reviewStamp = "";
@@ -400,9 +405,9 @@ function filteredTrades() {
     } else if (filters.range !== "all" && now - stamp > window) return false;
     if (filters.status !== "all" && trade.status !== filters.status) return false;
     if (filters.account !== "all" && `${trade.login}@${trade.server}` !== filters.account) return false;
-    if (!tagMatches(trade)) return false;
+    if (!tagMatches(trade) || !flagsMatch(trade)) return false;
     if (!query) return true;
-    const haystack = [trade.symbol, trade.comment, trade.note, trade.account, trade.magic, ...(trade.tags || [])]
+    const haystack = [trade.symbol, trade.comment, trade.note, trade.account, trade.magic, botName(trade.magic), ...(trade.tags || [])]
       .join(" ")
       .toLowerCase();
     return haystack.includes(query);
@@ -692,7 +697,7 @@ function showPage(name) {
   if (settings) { renderMe(); loadUsers(); loadNotifySettings(); loadNetwork(); loadTelegram(); loadFriday(true); loadRisk(true); loadBackupStatus(); }
   requestAnimationFrame(() => replayCharts($(`page-${name}`)));
   enterPage(name);
-  if (settings) renderTerminals();
+  if (settings) { renderTerminals(); renderBotNames(); }
   if (watchlist) startWatch();
   else stopWatch();
   if (portfolio) {
@@ -730,7 +735,7 @@ function renderTable() {
   const trades = filteredTrades();
   $("count").textContent = `${trades.length} trade${trades.length === 1 ? "" : "s"}`;
   const showAccount = filters.account === "all";
-  const stamp = `${hiddenStamp()}|${filters.account}|${selectedKey}|${trades.map((trade) => `${trade.key}:${trade.net}:${trade.status}:${trade.note}:${trade.rating}`).join("|")}`;
+  const stamp = `${hiddenStamp()}|${filters.account}|${selectedKey}|${trades.map((trade) => `${trade.key}:${trade.net}:${trade.status}:${trade.note}:${trade.rating}:${(trade.tags || []).length}:${botName(trade.magic)}`).join("|")}`;
   if (stamp === tableStamp && scroller.querySelector("tbody")) return;
   tableStamp = stamp;
   if (!trades.length) {
@@ -744,12 +749,12 @@ function renderTable() {
     return `<tr data-key="${esc(trade.key)}" class="${trade.key === selectedKey ? "selected" : ""}" tabindex="0" role="button" aria-label="${esc(label)}">
       <td class="c-when">${when(trade.close_time || trade.open_time)}</td>
       ${showAccount ? `<td class="c-acct">${esc(trade.account)}</td>` : ""}
-      <td class="c-sym">${esc(trade.symbol)} ${marked}</td>
+      <td class="c-sym">${esc(trade.symbol)} ${marked}${botName(trade.magic) ? `<small class="bot-name">${esc(botName(trade.magic))}</small>` : ""}</td>
       <td class="c-side"><span class="pill ${trade.side === "short" ? "short" : ""}">${esc(trade.side)}</span></td>
       <td class="num c-vol">${trade.volume.toFixed(2)}</td>
       <td class="num c-net ${tone(trade.net)}">${amount("trades", trade.net, trade.currency)}</td>
       <td class="c-exit">${exit}</td>
-      <td class="c-more">${[when(trade.close_time || trade.open_time), showAccount ? esc(trade.account) : "", `${trade.volume.toFixed(2)} lots`].filter(Boolean).join(" · ")}</td>
+      <td class="c-more">${[when(trade.close_time || trade.open_time), showAccount ? esc(trade.account) : "", `${trade.volume.toFixed(2)} lots`, esc(botName(trade.magic))].filter(Boolean).join(" · ")}</td>
     </tr>`;
   }).join("");
   scroller.innerHTML = `<table>
@@ -778,7 +783,7 @@ function paintFacts(trade) {
     ["Status", trade.status],
     ["Hold", hold(trade)],
     ["Volume", trade.volume.toFixed(2)],
-    ["Magic", trade.magic || "—"],
+    ["Bot", botLabel(trade.magic)],
     ["Entry", price(trade.open_price)],
     ["Exit", price(trade.close_price)],
     ["Realized", amount("trades", trade.realized, trade.currency)],
@@ -787,22 +792,30 @@ function paintFacts(trade) {
     ["Swap", amount("trades", trade.swap, trade.currency)],
     ["Net", amount("trades", trade.net, trade.currency) + (trade.currency ? ` ${shownCurrency(trade.currency)}` : "")],
     ["Exit reason", trade.exit || "—"],
+    ["Stop loss", trade.sl ? price(trade.sl) : "—"],
+    ["Take profit", trade.tp ? price(trade.tp) : "—"],
+    ["First stop", trade.initial_sl ? price(trade.initial_sl) : "—"],
+    ["First target", trade.initial_tp ? price(trade.initial_tp) : "—"],
+    ["Initial risk", trade.risk ? amount("trades", trade.risk, trade.currency) : "—"],
+    ["R-multiple", rText(trade.r)],
   ];
-  if (trade.sl) rows.push(["Stop", price(trade.sl)]);
-  if (trade.tp) rows.push(["Target", price(trade.tp)]);
-  $("ed-facts").innerHTML = rows.map(([label, value]) => `<div><dt>${esc(label)}</dt><dd class="${label === "Net" ? tone(trade.net) : ""}">${esc(value)}</dd></div>`).join("");
+  const tones = { Net: tone(trade.net), "R-multiple": trade.r == null ? "" : tone(trade.r) };
+  $("ed-facts").innerHTML = rows.map(([label, value]) => `<div><dt>${esc(label)}</dt><dd class="${tones[label] || ""}">${esc(value)}</dd></div>`).join("");
+  $("ed-risk-note").textContent = trade.risk ? "R is the net result divided by the initial risk (entry to first stop)."
+    : trade.initial_sl ? "No R: the first stop didn’t limit a loss, or its value isn’t known yet." : "No R: no stop was recorded when this trade opened.";
 }
 
 function renderEditor() {
   const trade = selectedTrade();
   $("editor-empty").hidden = Boolean(trade);
   $("editor-form").hidden = !trade;
+  $("review-next").hidden = !trade || !queueOpen;
   if (!trade) return;
   if (dirty) {
     paintFacts(trade);
     return;
   }
-  const stamp = [hiddenStamp(), trade.key, trade.note, trade.rating, (trade.tags || []).join("|"), trade.net, trade.status, trade.close_price, trade.floating].join("~");
+  const stamp = [hiddenStamp(), trade.key, trade.note, trade.rating, (trade.tags || []).join("|"), trade.net, trade.status, trade.close_price, trade.floating, trade.sl, trade.tp, trade.initial_sl, trade.initial_tp, trade.risk, trade.r, botName(trade.magic)].join("~");
   if (stamp === editorStamp) return;
   editorStamp = stamp;
   rating = trade.rating || null;
@@ -873,6 +886,7 @@ async function saveNote() {
   tagFilterStamp = "";
   renderTable();
   renderTagSuggest();
+  renderReviewQueue();
 }
 
 function isoDate(date) {
@@ -888,12 +902,13 @@ function dayStamp(value, end) {
   return date.getTime() / 1000;
 }
 
-function ensureCustomDates() {
+// Review and Insights each have their own period buttons and From / To fields ("review-from", "insights-from"...).
+function ensureCustomDates(page = "review") {
   const today = new Date();
   const from = new Date();
   from.setDate(today.getDate() - 29);
-  if (!$("review-from").value) $("review-from").value = isoDate(from);
-  if (!$("review-to").value) $("review-to").value = isoDate(today);
+  if (!$(`${page}-from`).value) $(`${page}-from`).value = isoDate(from);
+  if (!$(`${page}-to`).value) $(`${page}-to`).value = isoDate(today);
 }
 
 function periodStart(period) {
@@ -906,28 +921,28 @@ function periodStart(period) {
   return start.getTime() / 1000;
 }
 
-function periodBounds() {
+function periodBounds(period = reviewPeriod, page = "review") {
   const now = Date.now() / 1000;
-  if (reviewPeriod !== "custom") return { start: periodStart(reviewPeriod), end: now };
-  ensureCustomDates();
-  let start = dayStamp($("review-from").value, false);
-  let end = dayStamp($("review-to").value, true);
+  if (period !== "custom") return { start: periodStart(period), end: now };
+  ensureCustomDates(page);
+  let start = dayStamp($(`${page}-from`).value, false);
+  let end = dayStamp($(`${page}-to`).value, true);
   if (start == null || end == null) return { start: periodStart("month"), end: now };
   if (start > end) {
-    start = dayStamp($("review-to").value, false);
-    end = dayStamp($("review-from").value, true);
+    start = dayStamp($(`${page}-to`).value, false);
+    end = dayStamp($(`${page}-from`).value, true);
   }
   return { start, end: Math.min(end, now) };
 }
 
-function periodLabel(period) {
+function periodLabel(period, page = "review") {
   if (period === "day") return "Today";
   if (period === "week") return "the past 7 days";
   if (period === "month") return "the past 30 days";
   if (period === "d90") return "the past 90 days";
   if (period === "year") return "the past year";
-  const start = dayStamp($("review-from").value, false);
-  const end = dayStamp($("review-to").value, false);
+  const start = dayStamp($(`${page}-from`).value, false);
+  const end = dayStamp($(`${page}-to`).value, false);
   if (start == null || end == null) return "a custom range";
   const format = { month: "short", day: "numeric", year: "numeric" };
   const from = new Date(Math.min(start, end) * 1000).toLocaleDateString(undefined, format);
@@ -1410,7 +1425,7 @@ function renderReview() {
     botsOnly,
     balance.toFixed(2),
     hiddenStamp(),
-    trades.map((trade) => `${trade.key}:${trade.net.toFixed(2)}`).join(","),
+    trades.map((trade) => `${trade.key}:${trade.net.toFixed(2)}:${botName(trade.magic)}`).join(","),
     flows.map((flow) => `${flow.time}:${flow.amount.toFixed(2)}`).join(","),
   ].join("|");
   if (stamp === reviewStamp && $("growth-chart").childElementCount) return;
@@ -1463,7 +1478,7 @@ function renderReview() {
     fxRow("GHPR", stats.ghpr == null ? "—" : stats.ghpr.toFixed(4)),
   ].join("");
   $("by-symbol").innerHTML = breakdown(trades, (trade) => trade.symbol);
-  $("by-magic").innerHTML = breakdown(trades, (trade) => String(trade.magic || "none"));
+  $("by-magic").innerHTML = breakdown(trades, (trade) => botLabel(trade.magic));
 }
 
 function monthDays() {
@@ -1679,6 +1694,7 @@ function syncMrControls() {
 
 function renderDashboard() {
   renderRiskCard();
+  renderReviewQueue();
   const days = monthDays();
   const nowDate = new Date();
   const chartDays = view.year === nowDate.getFullYear() && view.month === nowDate.getMonth()
@@ -2451,8 +2467,12 @@ function insightBarChart(rows, formatter=(value)=>amount("insights",value)) {
   return `<div class="insight-bars">${rows.map(row=>{const width=Math.max(1,Math.abs(row.net)/max*50);const left=row.net<0?50-width:50;return `<div class="insight-bar-row"><span class="insight-label">${esc(row.label)}</span><div class="insight-track"><i class="insight-fill ${tone(row.net)}${row.net < 0 ? " down" : ""}" style="left:${left.toFixed(1)}%;width:${width.toFixed(1)}%"></i></div><strong class="insight-value ${tone(row.net)}">${formatter(row.net)}</strong><small>${row.count} trade${row.count===1?"":"s"}</small></div>`;}).join("")}</div>`;
 }
 function renderInsights() {
-  const closed=accountTrades().filter(t=>t.status==="closed"&&t.close_time);
-  $("insights-count").textContent=`${closed.length} closed trades${botsOnly?" · bots only":""}`;
+  syncInsightPeriod();
+  const {start,end}=insightPeriod==="all"?{start:-Infinity,end:Infinity}:periodBounds(insightPeriod,"insights");
+  // A broker's clock can run ahead of this one, so a period that ends today has no upper limit.
+  const last=end>=Date.now()/1000-2?Infinity:end;
+  const closed=accountTrades().filter(t=>t.status==="closed"&&t.close_time&&t.close_time>=start&&t.close_time<=last);
+  $("insights-count").textContent=`${closed.length} closed trade${closed.length===1?"":"s"}${botsOnly?" · bots only":""}`;
   const weekdays=["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"].map(label=>({label,net:0,count:0}));
   const sessions=["Asia","London","New York","Off-hours"].map(label=>({label,net:0,count:0}));
   const buckets=Array.from({length:6},(_,i)=>({label:`${String(i*4).padStart(2,"0")}:00–${String(i*4+4).padStart(2,"0")}:00`,net:0,count:0}));
@@ -2466,8 +2486,9 @@ function renderInsights() {
   paintChart($("session-insight"), insightBarChart(sessions));
   paintChart($("time-insight"), insightBarChart(buckets));
   renderMoreInsights(closed);
+  renderRInsights(closed);
   renderTagInsights(closed);
-  ["side", "hold", "streak", "lot", "edge", "pace", "cost", "extreme", "tag", "rating"].forEach((name) => settle($(`${name}-insight`)));
+  ["r", "side", "hold", "streak", "lot", "edge", "pace", "cost", "extreme", "tag", "rating"].forEach((name) => settle($(`${name}-insight`)));
 }
 
 // ---- more insights: all from closed trades of the selected account ----
@@ -2498,7 +2519,66 @@ function insDuration(seconds) {
   if (seconds < 86400) return `${(seconds / 3600).toFixed(1)}h`;
   return `${(seconds / 86400).toFixed(1)}d`;
 }
-function insEmpty(id) { $(id).innerHTML = `<p class="sub">No closed trades yet.</p>`; }
+function insNone(what) { return `No ${what} ${insightPeriod === "all" ? "yet" : "in this period"}.`; }
+function insEmpty(id) { $(id).innerHTML = `<p class="sub">${insNone("closed trades")}</p>`; }
+
+// ---- the period Insights covers ----
+function syncInsightPeriod() {
+  document.querySelectorAll("#insights-period button").forEach((button) => {
+    const on = button.dataset.period === insightPeriod;
+    button.classList.toggle("on", on);
+    button.setAttribute("aria-pressed", String(on));
+  });
+  $("insights-custom").hidden = insightPeriod !== "custom";
+  if (insightPeriod === "custom") ensureCustomDates("insights");
+  const chosen = state.accounts.find((account) => accountKey(account) === filters.account);
+  $("insights-note").textContent = `${chosen ? chosen.name || chosen.login : allAccountsLabel()} · ${insightPeriod === "all" ? "all time" : periodLabel(insightPeriod, "insights")}. Closed trades, in your local time.`;
+}
+function setInsightPeriod(period) {
+  if (!INSIGHT_PERIODS.includes(period)) return;
+  insightPeriod = period;
+  try { localStorage.setItem("journal-insights-period", period); } catch (error) {}
+  renderInsights();
+  replayCharts($("page-insights"));
+}
+
+// ---- initial risk and R-multiples: a trade's net result divided by what its first stop would have lost ----
+function rText(value) {
+  if (value == null || !Number.isFinite(Number(value))) return "—";
+  const size = Math.abs(value).toFixed(2);
+  return `${Number(size) === 0 ? "" : value > 0 ? "+" : "−"}${size}R`;
+}
+function renderRInsights(closed) {
+  const box = $("r-insight");
+  const known = closed.filter((trade) => trade.risk && trade.r != null);
+  if (!known.length) {
+    box.innerHTML = `<p class="sub">${closed.length ? "None of these trades has a recorded stop, so there is no R to show." : insNone("closed trades")}</p>`;
+    return;
+  }
+  const total = (list) => list.reduce((sum, trade) => sum + trade.r, 0);
+  const average = (list) => (list.length ? total(list) / list.length : null);
+  const won = known.filter((trade) => trade.r > 0), lost = known.filter((trade) => trade.r < 0);
+  const risk = known.reduce((sum, trade) => sum + trade.risk, 0) / known.length;
+  const cell = (value) => `<td class="${value == null ? "" : tone(value)}">${rText(value)}</td>`;
+  const bands = [["Below −1.1R", -Infinity, -1.1], ["Around −1R", -1.1, -0.9], ["−0.9R to 0", -0.9, 0], ["0 to 1R", 0, 1], ["1R to 2R", 1, 2], ["2R and up", 2, Infinity]]
+    .map(([label, low, high]) => { const list = known.filter((trade) => trade.r >= low && trade.r < high); return { label, net: total(list), count: list.length }; })
+    .filter((row) => row.count);
+  const table = (title, nameOf) => {
+    const groups = new Map();
+    for (const trade of known) { const name = nameOf(trade); groups.set(name, [...(groups.get(name) || []), trade]); }
+    const rows = [...groups.entries()].sort((a, b) => total(b[1]) - total(a[1]));
+    return `<div class="ins-scroll"><table class="ins-table"><thead><tr><th>${title}</th><th>Trades</th><th class="r-risk">Avg risk</th><th>Avg R</th><th>Total R</th></tr></thead><tbody>${rows.map(([name, list]) =>
+      `<tr><td>${esc(name)}</td><td>${list.length}</td><td class="r-risk">${insMoney(list.reduce((sum, trade) => sum + trade.risk, 0) / list.length)}</td>${cell(average(list))}${cell(total(list))}</tr>`).join("")}</tbody></table></div>`;
+  };
+  box.innerHTML = insStats([
+    ["Average R", rText(average(known)), tone(average(known))],
+    ["Total R", rText(total(known)), tone(total(known))],
+    ["Average win", rText(average(won)), won.length ? "gain" : ""],
+    ["Average loss", rText(average(lost)), lost.length ? "loss" : ""],
+    ["Average initial risk", insMoney(risk), ""],
+  ]) + insightBarChart(bands, rText) + `<div class="ins-extremes r-tables">${table("Symbol", (trade) => trade.symbol)}${table("Bot", (trade) => botLabel(trade.magic))}</div>` +
+    (known.length < closed.length ? `<p class="sub">${known.length} of ${closed.length} closed trades have a recorded first stop. The others are left out here.</p>` : "");
+}
 
 function renderMoreInsights(closed) {
   const ids = ["side-insight", "hold-insight", "streak-insight", "lot-insight", "edge-insight", "pace-insight", "cost-insight", "extreme-insight"];
@@ -2689,6 +2769,7 @@ async function refresh() {
     syncCurrencySwitch();
     renderMetrics();
     renderTerminals();
+    renderBotNames();
     renderSessionClocks();
     renderInsights();
     renderTable();
@@ -3176,6 +3257,7 @@ async function watchOp(op, symbol) {
 }
 
 function openSymbolTrades(symbol) {
+  clearTradeFilters();
   filters.q = symbol;
   filters.status = "all";
   filters.day = "";
@@ -4429,11 +4511,17 @@ function bind() {
     if (!button) return;
     const trade = accountTrades(true).find((item) => item.key === button.dataset.insTrade);
     if (!trade) return;
+    clearTradeFilters();
     filters.day = dayKey(trade.close_time);
     renderDashboard();
     selectTrade(trade.key);
     location.hash = "log";
   });
+  $("insights-period").addEventListener("click", (event) => {
+    const button = event.target.closest("button[data-period]");
+    if (button && button.dataset.period !== insightPeriod) setInsightPeriod(button.dataset.period);
+  });
+  for (const id of ["insights-from", "insights-to"]) $(id).addEventListener("change", () => setInsightPeriod("custom"));
   bindWatchlist();
   bindPortfolio();
   window.addEventListener("hashchange", () => showPage(pageName()));
@@ -4817,6 +4905,7 @@ function bindBell() {
     openBell(false);
     if (!trade) return;
     setBook(trade.demo ? "demo" : "live");
+    clearTradeFilters();
     filters.day = dayKey(trade.close_time);
     renderDashboard();
     selectTrade(trade.key);
@@ -5619,20 +5708,164 @@ function renderTagInsights(closed) {
   }
   const tagBox = $("tag-insight");
   if (!groups.size) {
-    tagBox.innerHTML = `<p class="sub">No tagged trades yet. Tag trades on the Trades page (for example breakout, news, mistake) to compare them here.</p>`;
+    tagBox.innerHTML = `<p class="sub">${insNone("tagged trades")} Tag trades on the Trades page (for example breakout, news, mistake) to compare them here.</p>`;
   } else {
     const rows = [...groups.entries()].map(([tag, list]) => insGroup(tag, list)).sort((a, b) => b.net - a.net).slice(0, 12);
     if (untagged.length) rows.push(insGroup("Untagged", untagged));
     tagBox.innerHTML = insightBars(rows);
   }
   const rated = [5, 4, 3, 2, 1].map((stars) => insGroup(`${stars} star${stars === 1 ? "" : "s"}`, closed.filter((trade) => trade.rating === stars))).filter((row) => row.count);
-  $("rating-insight").innerHTML = rated.length ? insightBars(rated) : `<p class="sub">No rated trades yet. Give a trade 1 to 5 stars on the Trades page.</p>`;
+  $("rating-insight").innerHTML = rated.length ? insightBars(rated) : `<p class="sub">${insNone("rated trades")} Give a trade 1 to 5 stars on the Trades page.</p>`;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Bot names: a magic number can be given a name in Settings. The server keeps them, so everyone sees the same.
+// ---------------------------------------------------------------------------------------------
+let botsStamp = "";
+function botName(magic) { return (everything.magic_names || {})[String(magic || 0)] || ""; }
+function botLabel(magic) {
+  if (!Number(magic || 0)) return "Manual";
+  const name = botName(magic);
+  return name ? `${name} (${magic})` : String(magic);
+}
+function botRows() {
+  const rows = new Map();
+  for (const trade of everything.trades) {
+    if (!isBotTrade(trade)) continue;
+    const magic = String(trade.magic);
+    const row = rows.get(magic) || { magic, count: 0, symbols: new Set(), live: false, demo: false, last: 0 };
+    row.count += 1;
+    row.symbols.add(trade.symbol);
+    row[trade.demo ? "demo" : "live"] = true;
+    row.last = Math.max(row.last, trade.close_time || trade.open_time || 0);
+    rows.set(magic, row);
+  }
+  return [...rows.values()].sort((a, b) => b.last - a.last);
+}
+function botRowsStamp(rows) { return rows.map((row) => `${row.magic}:${row.count}:${botName(row.magic)}`).join("|"); }
+function renderBotNames() {
+  const box = $("bot-rows");
+  if (!box || $("page-settings").hidden) return;
+  const rows = botRows();
+  const stamp = botRowsStamp(rows);
+  const typing = [...box.querySelectorAll("input")].some((input) => input === document.activeElement || input.value !== input.defaultValue);
+  if ((stamp === botsStamp && box.childElementCount) || typing) return; // don't wipe what is being typed
+  botsStamp = stamp;
+  const edit = me && me.admin;
+  box.innerHTML = rows.map((row) => {
+    const symbols = [...row.symbols];
+    const note = `${row.count} trade${row.count === 1 ? "" : "s"} · ${symbols.slice(0, 3).join(", ")}${symbols.length > 3 ? ` +${symbols.length - 3}` : ""}`;
+    return `<form class="bot-row" data-bot-magic="${esc(row.magic)}">
+      <div class="bot-row-text"><b>${esc(row.magic)}</b>${row.demo && !row.live ? `<em class="demo-tag">Demo</em>` : ""}<small>${esc(note)}</small></div>
+      <input name="name" type="text" maxlength="40" autocomplete="off" placeholder="No name" aria-label="Name for magic number ${esc(row.magic)}" value="${esc(botName(row.magic))}" ${edit ? "" : "disabled"}/>
+      ${edit ? `<button type="submit" class="btn tonal">Save</button>` : ""}
+    </form>`;
+  }).join("") || `<p class="sub">No bot trades yet. A bot shows up here after its first trade.</p>`;
+  if (rows.length && !edit) box.innerHTML += `<p class="sub">Only an admin can change the names.</p>`;
+}
+async function saveBotName(form) {
+  const magic = form.dataset.botMagic, input = form.elements.name, msg = $("bot-msg");
+  msg.textContent = "Saving…";
+  try {
+    const saved = await api("PUT", `/api/magics/${encodeURIComponent(magic)}`, { name: input.value });
+    everything.magic_names = saved.magic_names;
+    state.magic_names = saved.magic_names;
+    input.value = botName(magic);
+    input.defaultValue = input.value;
+    msg.textContent = input.value ? `${magic} is now “${input.value}”.` : `${magic} has no name.`;
+    renderTable(); renderEditor(); renderInsights(); renderReview();
+  } catch (error) {
+    if (error.status === 401) return signedOut();
+    msg.textContent = error.message;
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Quick filters on the Trades page. Wins and Losses are closed trades; each pair rules the other out.
+// ---------------------------------------------------------------------------------------------
+const FLAGS = {
+  nonote: (trade) => !(trade.note || "").trim(),
+  unrated: (trade) => !trade.rating,
+  wins: (trade) => trade.status === "closed" && trade.net > 0,
+  losses: (trade) => trade.status === "closed" && trade.net < 0,
+  bot: isBotTrade,
+  manual: (trade) => !isBotTrade(trade),
+};
+const FLAG_PAIRS = { wins: "losses", losses: "wins", bot: "manual", manual: "bot" };
+function flagsMatch(trade) { return [...filters.flags].every((flag) => FLAGS[flag](trade)); }
+function setFlags(flags) {
+  filters.flags = new Set(flags);
+  document.querySelectorAll("#trade-flags [data-flag]").forEach((chip) => {
+    const on = filters.flags.has(chip.dataset.flag);
+    chip.classList.toggle("on", on);
+    chip.setAttribute("aria-pressed", String(on));
+  });
+}
+function toggleFlag(flag) {
+  const flags = new Set(filters.flags);
+  if (!flags.delete(flag)) { flags.add(flag); flags.delete(FLAG_PAIRS[flag]); }
+  setFlags(flags);
+  renderTable();
+}
+// Going to particular trades from elsewhere: filters left on the Trades page must not hide them.
+function clearTradeFilters() {
+  setFlags([]);
+  filters.tag = "";
+  filters.q = "";
+  filters.status = "all";
+  queueOpen = false;
+  $("search").value = "";
+  $("status-filter").value = "all";
+}
+
+// ---------------------------------------------------------------------------------------------
+// Review queue (Dashboard): closed trades still missing a note, a tag or a rating, newest first.
+// ---------------------------------------------------------------------------------------------
+const QUEUE_ROWS = 5;
+let queueOpen = false; // the open trade came from the queue, so its panel offers the next one
+function reviewGaps(trade) {
+  return [FLAGS.nonote(trade) && "note", !(trade.tags || []).length && "tag", FLAGS.unrated(trade) && "rating"].filter(Boolean);
+}
+function reviewQueue() {
+  return accountTrades().filter((trade) => trade.status === "closed" && reviewGaps(trade).length)
+    .sort((a, b) => b.close_time - a.close_time || (a.key < b.key ? 1 : -1));
+}
+function renderReviewQueue() {
+  const card = $("review-queue");
+  const queue = reviewQueue();
+  card.hidden = !accountTrades().some((trade) => trade.status === "closed");
+  if (card.hidden) { setHtml(card, ""); return; }
+  const missing = (gap) => queue.filter((trade) => reviewGaps(trade).includes(gap)).length;
+  const link = (gap, label) => (missing(gap) ? `<button type="button" class="chip" data-queue-gap="${gap}">${label} <b>${missing(gap)}</b></button>` : "");
+  const rows = queue.slice(0, QUEUE_ROWS).map((trade) => `<button type="button" class="rq-row" data-queue-trade="${esc(trade.key)}">
+      <span class="rq-what"><strong>${esc(trade.symbol)}</strong> ${esc(trade.side)}<small>${esc([when(trade.close_time), filters.account === "all" ? trade.account : "", botName(trade.magic)].filter(Boolean).join(" · "))}</small></span>
+      <span class="rq-gaps">No ${reviewGaps(trade).join(", ")}</span>
+      <b class="${tone(trade.net)}">${esc(amount("trades", trade.net, trade.currency))}</b>
+    </button>`).join("");
+  setHtml(card, `<div class="risk-head"><h2>Review Queue</h2><span class="rq-count">${queue.length ? `${queue.length} to review` : "All caught up"}</span></div>
+    <p class="sub">${queue.length ? `Closed trades still missing a note, a tag or a rating${botsOnly ? " (bots only)" : ""}.` : "Every closed trade has a note, a tag and a rating."}</p>
+    ${queue.length ? `<div class="rq-list">${rows}</div><div class="chip-set rq-links">${link("note", "No note")}${link("tag", "No tag")}${link("rating", "Unrated")}</div>` : ""}`);
+}
+function openQueueGap(gap) {
+  goTrades({ status: "closed", range: "all", flags: [...(gap === "tag" ? [] : [gap === "note" ? "nonote" : "unrated"]), ...(botsOnly ? ["bot"] : [])], tag: gap === "tag" ? UNTAGGED : "" });
+}
+async function nextInQueue() {
+  const now = selectedTrade();
+  if (dirty) {
+    try { await saveNote(); } catch (error) { $("save-state").textContent = "Save failed"; }
+    if (dirty) return; // not saved: stay here, so nothing typed is lost
+  }
+  const queue = reviewQueue().filter((trade) => !now || trade.key !== now.key);
+  const next = (now && queue.find((trade) => trade.close_time <= now.close_time)) || queue[0];
+  if (!next) { await closeSheet(); goPage("overview"); return; }
+  goTrade(next, true);
+  $("editor").scrollTop = 0;
 }
 
 // ---------------------------------------------------------------------------------------------
 // Export the trades the Trades page shows (its range, status, tag and search) as CSV or Excel.
 // ---------------------------------------------------------------------------------------------
-const EXPORT_COLUMNS = ["Account", "Account name", "Ticket", "Symbol", "Side", "Volume", "Open time", "Close time", "Open price", "Close price", "Stop loss", "Take profit", "Profit", "Commission", "Swap", "Fee", "Net", "Currency", "Status", "Exit", "Magic", "Placed by", "Comment", "Tags", "Rating", "Note"];
+const EXPORT_COLUMNS = ["Account", "Account name", "Ticket", "Symbol", "Side", "Volume", "Open time", "Close time", "Open price", "Close price", "Stop loss", "Take profit", "First stop", "First target", "Initial risk", "R-multiple", "Profit", "Commission", "Swap", "Fee", "Net", "Currency", "Status", "Exit", "Magic", "Bot name", "Placed by", "Comment", "Tags", "Rating", "Note"];
 
 function exportNumber(value) {
   const number = Number(value);
@@ -5651,8 +5884,9 @@ function exportRows() {
       t.login, t.account || "", t.position_id, t.symbol, t.side, exportNumber(t.volume),
       localStamp(t.open_time), localStamp(t.close_time), exportNumber(t.open_price), exportNumber(t.close_price),
       t.sl ? exportNumber(t.sl) : null, t.tp ? exportNumber(t.tp) : null,
+      exportNumber(t.initial_sl), exportNumber(t.initial_tp), exportNumber(t.risk), exportNumber(t.r),
       exportNumber(t.profit), exportNumber(t.commission), exportNumber(t.swap), exportNumber(t.fee), exportNumber(t.net),
-      t.currency || "", t.status, t.exit || "", magic, magic ? "Bot" : "Manual", t.comment || "",
+      t.currency || "", t.status, t.exit || "", magic, botName(magic), magic ? "Bot" : "Manual", t.comment || "",
       (t.tags || []).join(", "), t.rating || null, t.note || "",
     ];
   });
@@ -5877,6 +6111,19 @@ async function uploadBackup(file) {
 }
 
 function bindExtras() {
+  $("trade-flags").addEventListener("click", (event) => {
+    const chip = event.target.closest("[data-flag]");
+    if (chip) toggleFlag(chip.dataset.flag);
+  });
+  $("review-queue").addEventListener("click", (event) => {
+    const gap = event.target.closest("[data-queue-gap]");
+    if (gap) return openQueueGap(gap.dataset.queueGap);
+    const row = event.target.closest("[data-queue-trade]");
+    const trade = row && state.trades.find((item) => item.key === row.dataset.queueTrade);
+    if (trade) goTrade(trade, true);
+  });
+  $("review-next").addEventListener("click", nextInQueue);
+  $("bot-rows").addEventListener("submit", (event) => { event.preventDefault(); saveBotName(event.target); });
   $("tag-filter").addEventListener("change", (event) => { filters.tag = event.target.value; tagFilterStamp = ""; renderTable(); renderReview(); });
   $("tags").addEventListener("input", renderTagSuggest);
   $("tag-suggest").addEventListener("click", (event) => {
@@ -6237,7 +6484,7 @@ function announceClosed(fresh, demo) {
   toast.addEventListener("click", () => {
     leave();
     setBook(demo ? "demo" : "live");
-    if (one) { filters.day = dayKey(one.close_time); renderDashboard(); selectTrade(one.key); }
+    if (one) { clearTradeFilters(); filters.day = dayKey(one.close_time); renderDashboard(); selectTrade(one.key); }
     location.hash = "log";
   });
   setTimeout(leave, 6000);
@@ -6534,9 +6781,13 @@ function goTo(page, selector) {
     if (motionOn()) el.animate([{ outline: `2px solid ${paint("--brass")}`, outlineOffset: "0px" }, { outline: "2px solid transparent", outlineOffset: "8px" }], { duration: 900, delay: 450, easing: "ease-out" });
   }, 60);
 }
-function goTrades({ day = "", status = "all" }) {
+function goTrades({ day = "", status = "all", range = "", flags = [], tag = "" }) {
+  clearTradeFilters();
   filters.day = day;
   filters.status = status;
+  filters.tag = tag;
+  setFlags(flags);
+  if (range) { filters.range = range; $("range").value = range; }
   $("status-filter").value = status;
   renderDayChip();
   renderReview();
@@ -6547,9 +6798,10 @@ function jumpTo(name) {
   if (name === "open") return goTrades({ status: "open" });
   goTo("overview", { calendar: ".dashboard", review: ".review", sessions: ".session-panel" }[name]);
 }
-function goTrade(trade) {
+function goTrade(trade, fromQueue = false) {
   setBook(trade.demo ? "demo" : "live");
   goTrades({ day: dayKey(trade.close_time || trade.open_time) });
+  queueOpen = fromQueue;
   selectTrade(trade.key);
 }
 
@@ -6568,6 +6820,8 @@ const CMD_ITEMS = [
   { q: "sessions london new york tokyo", label: "Market sessions", hint: "", go: () => jumpTo("sessions") },
   { q: "notifications alerts bell", label: "Notification settings", hint: "", go: () => goTo("settings", "#settings-notify") },
   { q: "kill switch stop pause resume restart close all emergency", label: "Kill switch", hint: "", go: () => goTo("log", "#kill-card") },
+  { q: "review queue unreviewed no note tag rating", label: "Review queue", hint: "", go: () => goTo("overview", "#review-queue") },
+  { q: "bot names magic number ea expert", label: "Bot names", hint: "", go: () => goTo("settings", "#set-bots") },
   { q: "risk limits drawdown", label: "Risk alerts", hint: "", go: () => goTo("settings", "#settings-risk") },
 ];
 let cmdIndex = 0;
@@ -6580,7 +6834,7 @@ function commandMatches(query) {
     return !q || item.q.includes(q) || item.label.toLowerCase().includes(q);
   });
   const found = q.length >= 2
-    ? state.trades.filter((trade) => `${trade.symbol} ${trade.account} ${trade.note || ""} ${(trade.tags || []).join(" ")}`.toLowerCase().includes(q)).slice(0, 6)
+    ? state.trades.filter((trade) => `${trade.symbol} ${trade.account} ${trade.note || ""} ${(trade.tags || []).join(" ")} ${botName(trade.magic)}`.toLowerCase().includes(q)).slice(0, 6)
     : q ? [] : state.trades.slice(0, 3);
   found.forEach((trade) => items.push({
     label: `${trade.symbol} ${trade.side}`,
