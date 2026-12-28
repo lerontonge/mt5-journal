@@ -5834,8 +5834,11 @@ function renderNotifyExtra() {
   setToggle("nt-weekly", notifyPrefs.weekly_report);
   setToggle("nt-news", notifyPrefs.news_alert);
   const time = $("nt-report-time");
-  if (document.activeElement !== time) time.value = notifyPrefs.report_time || "18:00";
-  time.disabled = !(notifyPrefs.daily_report || notifyPrefs.weekly_report);
+  if (document.activeElement !== time) time.value = notifyPrefs.report_time || "00:00";
+  time.disabled = !notifyPrefs.daily_report;
+  const weekly = $("nt-weekly-time");
+  if (document.activeElement !== weekly) weekly.value = notifyPrefs.weekly_time || "18:00";
+  weekly.disabled = !notifyPrefs.weekly_report;
   $("nt-news-more").hidden = !notifyPrefs.news_alert;
   $("nt-news-minutes").value = String(notifyPrefs.news_minutes || 15);
   const picked = new Set(notifyPrefs.news_currencies || ["USD"]);
@@ -5919,6 +5922,7 @@ function bindExtras() {
   $("nt-weekly").addEventListener("click", () => saveNotifyExtra({ weekly_report: !(notifyPrefs && notifyPrefs.weekly_report) }));
   $("nt-news").addEventListener("click", () => saveNotifyExtra({ news_alert: !(notifyPrefs && notifyPrefs.news_alert) }));
   $("nt-report-time").addEventListener("change", (event) => { if (event.target.value) saveNotifyExtra({ report_time: event.target.value }); });
+  $("nt-weekly-time").addEventListener("change", (event) => { if (event.target.value) saveNotifyExtra({ weekly_time: event.target.value }); });
   $("nt-news-minutes").addEventListener("change", (event) => saveNotifyExtra({ news_minutes: Number(event.target.value) }));
   $("nt-news-cur").addEventListener("click", (event) => {
     const chip = event.target.closest("[data-news-alert-cur]");

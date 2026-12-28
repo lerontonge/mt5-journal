@@ -82,6 +82,11 @@ class Archive:
                     result[key] = {**bundle, "live": False}
             return result
 
+    def deals(self, login) -> list[dict]:
+        """Every saved deal of an account, oldest first (balance operations included)."""
+        with self._lock:
+            return [deal for key, bundle in self._load().items() if key[0] == int(login) for deal in bundle.get("deals") or []]
+
     def _save(self, key: tuple[int, str], bundle: dict) -> None:
         now = self.clock()
         count, last = self._saved.get(key, (-1, 0.0))

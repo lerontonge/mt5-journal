@@ -102,3 +102,46 @@ def test_telegram(tmp_path, monkeypatch):
     import time; time.sleep(0.2)
     assert sent and sent[0][1] == "42" and sent[0][2] == "XAUUSD closed +$5.00"
     assert client.put("/api/notifications/telegram", json={"forget": True}).json()["has_token"] is False
+
+
+def test_telegram_gets_the_detail(tmp_path):
+    users = UserStore(tmp_path)
+    admin, _ = users.setup("LT", "1234")
+    store = NotifyStore(tmp_path / "j.sqlite")
+    store.set_telegram(admin["id"], enabled=True, token="t", chat_id="42")
+    now = 1_800_000_000.0
+    state = {"trades": [], "magic_names": {"7": "Gold bot"}, "accounts": [
+        {"login": 1, "name": "Main", "balance": 105.0, "equity": 103.0, "currency": "USD"},
+        {"login": 2, "balance": 50.0, "equity": 50.0, "currency": "USD"},
+        {"login": 9, "balance": 900.0, "equity": 900.0, "currency": "USD", "demo": True},
+    ]}
+    sent = []
+    w = Watcher(store, users, lambda: state, tmp_path / "seen.json", clock=lambda: now, telegram=lambda *a: sent.append(a))
+    w.check()
+    full = {**trade("1:1", 1, 5, now - 10), "side": "short", "volume": 0.02, "open_price": 2650.1, "close_price": 2647.55,
+            "open_time": now - 10 - 45 * 60, "exit": "stop loss", "commission": -0.1, "swap": 0, "fee": 0, "magic": 7}
+    state["trades"] = [full]
+    w.check()
+    import time; time.sleep(0.2)
+    title, body = sent[0][2:]
+    assert title == "XAUUSD closed +$5.00"
+    assert body.split("\n") == [
+        "Short 0.02 lot · 2,650.10 → 2,647.55 · 45m · stop loss · Gold bot",
+        "Commission, swap and fees -$0.10 (already in the result)",
+        "",
+        "1 Main",
+        "Balance $105.00 (+5.00%)",
+        "Open trades -$2.00",
+        "Today +$5.00 · 1 trade, 1 won",
+        "",
+        "Total balance $155.00",  # the demo account is never added
+    ]
+    assert store.for_user(users.get(admin["id"]))[0]["body"] == "Total balance $155.00"  # the bell stays short
+
+
+def test_long_telegram_message_is_cut(monkeypatch):
+    from app import notify
+    calls = []
+    monkeypatch.setattr(notify, "telegram_call", lambda *a: calls.append(a[2]["text"]))
+    notify.send_telegram("t", "1", "Title", "line\n" * 2000)
+    assert len(calls[0]) <= 4096 and calls[0].endswith("… more in the Journal")

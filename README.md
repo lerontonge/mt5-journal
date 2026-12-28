@@ -85,7 +85,10 @@ Nothing leaves your computer except the price lookups for your investments. Pass
 - A **Risk Today** card on Dashboard shows each account against its limits with wavy progress bars.
 
 ### Reports and news heads-up
-- **Daily report** (Monday–Friday) and **weekly report** (Fridays) at the time you choose: result, trades and win rate, best and worst trade, bots vs manual, open trades and balance.
+- **Daily report** (Monday–Friday), at midnight unless you choose another time. Before noon it covers the day before, from midnight to midnight; from noon on, the day so far. Monday's includes the weekend.
+- **Weekly report** on Fridays, at its own time (6 PM unless you choose another).
+- Both give the result, trades and win rate, best and worst trade, bots vs manual, open trades and balance. On **Telegram** they also list the closed trades (daily), results by symbol, average win and loss, costs, and each account's balance before and after with deposits and withdrawals. Closed-trade messages there add prices, time held, how the trade ended, that account's balance and its day so far.
+- Brokers stamp trades with their own server time. The Journal measures each broker's difference from live prices (`data/broker-clock.json`) so a trade lands in the right day.
 - **News heads-up** 5 to 60 minutes before each high-impact release, for the currencies you pick (USD by default).
 - Each kind is switched on or off per user in Settings → Notifications, and goes wherever your notifications go (Telegram included).
 
