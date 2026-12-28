@@ -28,8 +28,9 @@ from app.discovery import discover
 from app.investments import InvestStore, install_error_handler, make_router as make_invest_router
 from app.store import JournalStore
 from app.watchlist import WatchlistStore
-from app import weekend, widget
+from app import magics, weekend, widget
 from app.settings import SettingsStore
+from app.stops import StopStore
 
 ROOT = Path(__file__).resolve().parent.parent
 STATIC = Path(__file__).resolve().parent / "static"
@@ -49,6 +50,8 @@ except (OSError, sqlite3.Error):
 
 app = FastAPI(title="Trading Journal")
 store = JournalStore(DATA / "journal.sqlite")
+stops = StopStore(DATA / "journal.sqlite")  # stop-loss and take-profit levels, kept after a trade closes
+magic_names = magics.MagicStore(DATA / "journal.sqlite")
 invest = InvestStore(DATA / "journal.sqlite")
 install_error_handler(app)
 app.include_router(make_invest_router(invest))
@@ -591,7 +594,9 @@ def _terminals() -> list[dict]:
 
 
 def _full_state() -> dict:
-    result = build_state(_terminals(), _snapshots(), store.all_notes(), time.time(), archive)
+    snapshots, now = _snapshots(), time.time()
+    result = build_state(_terminals(), snapshots, store.all_notes(), now, archive, stops.merge(snapshots, now))
+    result["magic_names"] = magic_names.all()
     result["known_terminals"] = _known_terminals(result.get("terminals") or [])
     return result
 
@@ -630,6 +635,21 @@ def put_risk(login: int, body: RiskIn, request: Request) -> dict:
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error))
     return _risk_view(user)
+
+
+# --- names for magic numbers ---------------------------------------------------------------------
+class MagicIn(BaseModel):
+    name: str = ""
+
+
+@app.put("/api/magics/{magic}")
+def put_magic(magic: str, body: MagicIn, request: Request) -> dict:
+    if not _user(request).get("admin"):
+        raise HTTPException(status_code=403, detail="Only an admin can name magic numbers")
+    try:
+        return {"magic_names": magic_names.set(magic, body.name)}
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error))
 
 
 # --- export --------------------------------------------------------------------------------------
@@ -788,6 +808,7 @@ def state(request: Request) -> dict:
     result = auth.filter_state(_full_state(), user)
     result["server"] = {"started_at": STARTED_AT, "pid": os.getpid()}
     result["notifications"] = notes_store.summary(user)
+    result["magic_names"] = magics.for_trades(result["magic_names"], result["trades"])
     return result
 
 

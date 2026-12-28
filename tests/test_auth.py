@@ -73,9 +73,11 @@ def test_api_requires_sign_in(tmp_path, monkeypatch):
     r = client.post("/api/users", json={"name": "Kid", "pin": "1111", "accounts": [5], "portfolio": False})
     assert r.status_code == 200
     kid = r.json()
+    assert client.put("/api/magics/abc", json={"name": "x"}).status_code == 400
     client.post("/api/auth/logout")
     assert client.get("/api/settings").status_code == 401
     assert client.post("/api/auth/login", json={"user_id": kid["id"], "pin": "1111"}).status_code == 200
     assert client.get("/api/settings").json()["values"] == {}
     assert client.get("/api/investments").status_code == 403
     assert client.get("/api/users").status_code == 403
+    assert client.put("/api/magics/7", json={"name": "x"}).status_code == 403
