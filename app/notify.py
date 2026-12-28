@@ -368,6 +368,10 @@ def _render_risk(data: dict) -> tuple[str, str]:
     if data.get("what") == "drawdown":
         dd, limit = float(data.get("value") or 0), float(data.get("limit") or 0)
         title = f"{'Drawdown limit hit' if hit else 'Drawdown warning'} on {who}: {dd:.1f}% (limit {limit:g}%)"
+        if data.get("peak") is not None:
+            balance, peak = float(data.get("balance") or 0), float(data["peak"])
+            return title, f"Closed trades {money(round(balance - peak, 2), currency)} from the peak · Balance {balance_text(balance, currency)}"
+        # an alert from before Dec 2026, when the limit was on open trades
         body = f"Open trades {money(float(data.get('floating') or 0), currency)} · Balance {balance_text(float(data.get('balance') or 0), currency)}"
     else:
         today, limit = float(data.get("value") or 0), float(data.get("limit") or 0)

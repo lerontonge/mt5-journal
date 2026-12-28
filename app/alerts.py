@@ -4,8 +4,9 @@ A background thread looks every 30 seconds and adds notifications. They go where
 the bell, pop-ups on open pages, ntfy and Telegram (each user chooses which kinds in Settings > Notifications).
 
 - Risk: limits are set per account in data/risk.json (Settings > Risk alerts). "Today" is trades closed since
-  midnight on this PC plus the open trades' current result (equity minus balance). Open drawdown is the open trades'
-  loss as a share of the balance. Demo accounts can have limits too, and their alerts say "Demo". A warning comes at 80% of a limit and another when it is reached, each once:
+  midnight on this PC plus the open trades' current result (equity minus balance). Closed drawdown is
+  how far the balance is below its highest point; open trades do not count. Demo accounts can have limits too, and
+  their alerts say "Demo". A warning comes at 80% of a limit and another when it is reached, each once:
   the daily one once per day, the drawdown one again only after it has recovered below half the limit.
 - Reports: a daily one about each Monday to Friday, and a week summary on Fridays, each at the user's time (this
   PC's clock). A time before noon means the day before: at midnight the report covers the day that just ended.
@@ -20,6 +21,7 @@ from __future__ import annotations
 import json
 import logging
 import math
+import re
 import threading
 import time
 from datetime import datetime, timedelta
@@ -36,6 +38,8 @@ NEWS_KEEP = 8 * 86400
 SETTLE = 60  # seconds after midnight before the day is reported, so its last deals have reached the history
 CREDIT = 3  # MetaTrader deal type: broker credit, which is not part of the balance
 CASH_TYPES = {2, 4, 5, 6, 12, 15, 16, 17}  # deposits, withdrawals, bonuses, dividends, interest...
+RESULT_TYPES = {12, 15, 16, 17}  # of those, interest, dividends and tax: a result, not money moved in or out
+RESULT_COMMENT = re.compile(r"interest|dividend|tax", re.I)  # the same rule as isInterest in app.js
 
 
 class RiskLimits:
@@ -97,6 +101,41 @@ def _num(value) -> float:
         return 0.0
 
 
+def _is_transfer(deal: dict) -> bool:
+    """Money moved in or out of the account, as opposed to a result."""
+    kind = int(_num(deal.get("type")))
+    if kind not in CASH_TYPES or kind in RESULT_TYPES:
+        return False
+    comment = str(deal.get("comment") or "")
+    return "allint" in comment.lower() or not RESULT_COMMENT.search(comment)
+
+
+def closed_drawdown(balance: float, deals: list[dict]) -> tuple[float, float]:
+    """How far the balance is below its peak, in %, and that peak. Open trades do not count.
+
+    Deposits and withdrawals are not results: a deposit raises the peak by the same amount, and a withdrawal lowers it
+    in proportion, so taking money out does not change the drawdown. An emptied account starts again at its next deposit.
+    """
+    moves = []
+    for deal in sorted(deals, key=lambda deal: _num(deal.get("time"))):
+        if int(_num(deal.get("type"))) != CREDIT:
+            moves.append((_is_transfer(deal), sum(_num(deal.get(key)) for key in ("profit", "swap", "commission", "fee"))))
+    current = balance - sum(amount for _, amount in moves)  # what was there before the first known deal
+    peak = max(current, 0.0)
+    for transfer, amount in moves:
+        before, current = current, current + amount
+        if transfer and before < 0.01:
+            peak = current
+        elif transfer and amount > 0:
+            peak += amount
+        elif transfer:
+            peak *= max(current, 0.0) / before
+        peak = max(peak, current, 0.0)
+    if peak < 0.01:
+        return 0.0, 0.0
+    return min(100.0, max(0.0, peak - balance) / peak * 100), peak
+
+
 class Alerts:
     def __init__(self, store, users, state_fn, data_dir: Path, push, news_feed=None, clock=time.time, tz=None, offsets=dict, deals=None):
         self.store = store  # NotifyStore
@@ -109,7 +148,7 @@ class Alerts:
         self.clock = clock
         self.tz = tz  # None: this PC's time zone
         self.offsets = offsets  # login -> seconds the broker's clock is ahead (BrokerClock.offsets)
-        self.deals = deals  # login -> every deal of the account (Archive.deals), for the balance before and after
+        self.deals = deals  # login -> every deal of the account (Archive.deals), for past balances and the drawdown
         self._lock = threading.Lock()
         self._stop = threading.Event()
 
@@ -143,7 +182,7 @@ class Alerts:
 
     # --- risk -------------------------------------------------------------------------------------
     def risk_rows(self, state: dict, now: float) -> list[dict]:
-        """Today's result and open drawdown of every account, with its limits and how close it is."""
+        """Today's result and closed drawdown of every account, with its limits and how close it is."""
         limits = self.limits.all()
         start = self.day_start(now)
         rows = []
@@ -160,7 +199,7 @@ class Alerts:
                 floating = _num(equity) - balance
             closed = sum(_num(t.get("net")) for t in trades if t.get("status") == "closed" and _num(t.get("close_time")) >= start)
             today = round(closed + floating, 2)
-            dd = max(0.0, -floating) / balance * 100 if balance > 0 else 0.0
+            dd, peak = closed_drawdown(balance, self.deals(login) if self.deals else [])
             limit = limits.get(str(login), {})
             row = {
                 "login": login,
@@ -173,6 +212,7 @@ class Alerts:
                 "closed": round(closed, 2),
                 "today": today,
                 "drawdown": round(dd, 2),
+                "peak": round(peak, 2),
                 "daily_loss": limit.get("daily_loss"),
                 "drawdown_pct": limit.get("drawdown_pct"),
                 "daily_used": None,
@@ -221,6 +261,7 @@ class Alerts:
                     "login": row["login"],
                     "currency": row["currency"],
                     "balance": row["balance"],
+                    "peak": row["peak"],
                     "floating": row["floating"],
                     "closed": row["closed"],
                 }

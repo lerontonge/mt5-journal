@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from app.alerts import Alerts, RiskLimits
+from app.alerts import Alerts, RiskLimits, closed_drawdown
 from app.auth import UserStore
 from app.brokerclock import BrokerClock
 from app.notify import NotifyStore, render
@@ -89,22 +89,52 @@ def test_daily_loss_warns_then_hits_once_a_day(world):
     assert titles(world)[0].startswith("Daily loss warning on 1 Main: -$450.00")
 
 
-def test_drawdown_rearms_after_recovery(world):
+def deal(when, amount, kind=0, comment=""):
+    return {"time": when, "type": kind, "profit": amount, "comment": comment}
+
+
+def test_drawdown_counts_closed_trades_and_rearms_after_recovery(world):
     a, state = world["alerts"], world["state"]
     a.limits.set(2, None, 10)
-    state["accounts"][1]["equity"] = 5_000 - 420  # 8.4% of 5,000
-    assert len(a.check()) == 1
+    deals = [deal(1, 5_000, 2)]
+    a.deals = lambda login: deals if login == 2 else []
+
+    def close(amount):
+        deals.append(deal(len(deals) + 1, amount))
+        state["accounts"][1]["balance"] += amount
+        state["accounts"][1]["equity"] = state["accounts"][1]["balance"]
+        return a.check()
+
+    state["accounts"][1]["equity"] = 3_000  # open trades 40% down: not a closed loss
+    assert a.check() == []
+    assert len(close(-420)) == 1  # 8.4% of the 5,000 peak
     assert titles(world, "bob")[0] == "Drawdown warning on 2 Prop: 8.4% (limit 10%)"
-    state["accounts"][1]["equity"] = 5_000 - 520  # 10.4%: hit
-    assert len(a.check()) == 1
-    state["accounts"][1]["equity"] = 5_000 - 300  # 6%: still above half the limit, nothing
-    assert a.check() == []
-    state["accounts"][1]["equity"] = 5_000 - 500
-    assert a.check() == []  # not re-armed yet
-    state["accounts"][1]["equity"] = 5_000 - 100  # 2%: recovered
-    assert a.check() == []
-    state["accounts"][1]["equity"] = 5_000 - 450
-    assert len(a.check()) == 1  # can warn again
+    user = world["users"].get(world["bob"]["id"])
+    assert world["store"].for_user(user)[0]["body"] == "Closed trades -$420.00 from the peak · Balance $4,580.00"
+    assert len(close(-100)) == 1  # 10.4%: hit
+    assert close(220) == []  # 6%: still above half the limit, nothing
+    assert close(-200) == []  # not re-armed yet
+    assert close(400) == []  # 2%: recovered
+    assert len(close(-350)) == 1  # can warn again
+
+
+@pytest.mark.parametrize(
+    "deals, percent, peak",
+    [
+        ([], 0, 1_000),  # no history: today's balance is the peak
+        ([deal(1, 1_000, 2), deal(2, 1_000), deal(3, -500)], 25, 2_000),
+        ([deal(3, -500), deal(1, 1_000, 2), deal(2, 1_000)], 25, 2_000),  # any order
+        ([deal(1, 1_000, 2), deal(2, -100), deal(3, 1_000, 2)], 5, 2_000),  # a deposit is not a recovery
+        ([deal(1, 1_000, 2), deal(2, -100), deal(3, -450, 2)], 10, 500),  # a withdrawal is not a loss
+        ([deal(1, 1_000, 2), deal(2, -100), deal(3, -900, 2)], 0, 0),  # emptied
+        ([deal(1, 1_000, 2), deal(2, -1_000), deal(3, 500, 2), deal(4, -50)], 10, 500),  # lost it all, then started again
+        ([deal(1, 1_000, 2), deal(2, 500, 3)], 0, 1_000),  # broker credit is not balance
+        ([deal(1, 1_000, 2), deal(2, -100, 2, "Tax")], 10, 1_000),  # tax is a cost
+    ],
+)
+def test_closed_drawdown(deals, percent, peak):
+    balance = sum(d["profit"] for d in deals if d["type"] != 3) if deals else 1_000
+    assert closed_drawdown(balance, deals) == pytest.approx((percent, peak))
 
 
 def test_old_figures_of_a_closed_terminal_say_nothing(world):
