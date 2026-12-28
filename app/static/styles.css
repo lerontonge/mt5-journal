@@ -3727,7 +3727,22 @@ html[data-theme="slate"] tr.selected td { border-radius: 0; }
 /* --- Phone header: four account buttons fill two even rows (or one, in Slate) instead of leaving one alone --------- */
 @media (max-width: 720px) {
   #account-switch .switch-btn:first-child:nth-last-child(4), #account-switch .switch-btn:first-child:nth-last-child(4) ~ .switch-btn { flex-basis: calc(50% - 6px); }
-  html[data-theme="slate"] .head-main { column-gap: 8px; }
-  html[data-theme="slate"] .desk-clock { gap: 5px; }
-  html[data-theme="slate"] #account-switch .switch-btn:first-child:nth-last-child(4), html[data-theme="slate"] #account-switch .switch-btn:first-child:nth-last-child(4) ~ .switch-btn { flex-basis: auto; padding-inline: 6px; }
+  html[data-theme="slate"] #account-switch .switch-btn, html[data-theme="slate"] #account-switch .switch-btn:first-child:nth-last-child(4), html[data-theme="slate"] #account-switch .switch-btn:first-child:nth-last-child(4) ~ .switch-btn { flex: 1 1 auto; padding: 4px 6px; }
+  /* Slate: two rows. Name, Live / Demo and the buttons on top, every account below. The phone shows its own clock, and the
+     account line only appears when something is wrong. */
+  html[data-theme="slate"] header { grid-template-columns: minmax(0, 1fr) auto auto; gap: 6px 4px; padding: 6px 6px 8px 14px; }
+  html[data-theme="slate"] header .header-side { display: contents; }
+  html[data-theme="slate"] .head-main { grid-column: 1; grid-row: 1; align-items: center; gap: 0 6px; }
+  html[data-theme="slate"] .head-main h1 { flex: 1 0 100%; }
+  html[data-theme="slate"] .desk-clock { order: 0; }
+  html[data-theme="slate"] .desk-clock span { display: none; }
+  html[data-theme="slate"] #session-date { order: 1; font-size: 0; white-space: nowrap; }
+  html[data-theme="slate"] #session-date::after { content: attr(data-short); font-size: 11px; }
+  html[data-theme="slate"] #book-switch { grid-column: 2; grid-row: 1; flex-wrap: nowrap; width: auto; }
+  html[data-theme="slate"] #book-switch .switch-btn { flex: none; min-height: 30px; padding: 4px 10px; }
+  html[data-theme="slate"] header .head-icons { grid-column: 3; gap: 0; }
+  html[data-theme="slate"] header .icon-link { width: 36px; }
+  html[data-theme="slate"] #account-switch { grid-column: 1 / -1; grid-row: 2; width: auto; margin: 0 2px 0 -6px; }
+  html[data-theme="slate"] header .status { display: none; }
+  html[data-theme="slate"] header .status.status-warn { display: block; grid-column: 1 / -1; grid-row: 3; margin: 0; }
 }
