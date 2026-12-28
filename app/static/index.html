@@ -263,7 +263,7 @@
     </script>
     <link
       rel="stylesheet"
-      href="/styles.css?v=70"
+      href="/styles.css?v=71"
     />
   </head>
   <body>
@@ -692,6 +692,12 @@
           id="risk-card"
           class="risk-card"
           aria-label="Risk today"
+          hidden
+        ></section>
+        <section
+          id="review-queue"
+          class="risk-card review-queue"
+          aria-label="Review queue"
           hidden
         ></section>
         <section
@@ -1214,6 +1220,61 @@
               </div>
             </div>
             <div
+              id="trade-flags"
+              class="chip-set trade-flags"
+              role="group"
+              aria-label="Quick filters"
+            >
+              <button
+                type="button"
+                class="chip filter"
+                data-flag="nonote"
+                aria-pressed="false"
+              >
+                No note
+              </button>
+              <button
+                type="button"
+                class="chip filter"
+                data-flag="unrated"
+                aria-pressed="false"
+              >
+                Unrated
+              </button>
+              <button
+                type="button"
+                class="chip filter"
+                data-flag="wins"
+                aria-pressed="false"
+              >
+                Wins
+              </button>
+              <button
+                type="button"
+                class="chip filter"
+                data-flag="losses"
+                aria-pressed="false"
+              >
+                Losses
+              </button>
+              <button
+                type="button"
+                class="chip filter"
+                data-flag="bot"
+                aria-pressed="false"
+              >
+                Bot
+              </button>
+              <button
+                type="button"
+                class="chip filter"
+                data-flag="manual"
+                aria-pressed="false"
+              >
+                Manual
+              </button>
+            </div>
+            <div
               id="table-scroll"
               class="table-scroll"
             ></div>
@@ -1254,6 +1315,10 @@
                 id="ed-facts"
                 class="facts"
               ></dl>
+              <p
+                id="ed-risk-note"
+                class="sub facts-note"
+              ></p>
               <div
                 class="stars"
                 id="stars"
@@ -1283,6 +1348,14 @@
               </label>
               <div class="editor-actions">
                 <button type="submit">Save note</button>
+                <button
+                  type="button"
+                  id="review-next"
+                  class="ghost"
+                  hidden
+                >
+                  Next to review
+                </button>
                 <span
                   id="save-state"
                   class="save-state"
@@ -1488,9 +1561,10 @@
           <div class="insights-heading">
             <div>
               <h2>Trading Insights</h2>
-              <p class="sub">
-                Closed-trade P/L for the selected account, in your local time.
-              </p>
+              <p
+                id="insights-note"
+                class="sub"
+              ></p>
             </div>
             <div class="insights-tools">
               <span class="bots-toggle"
@@ -1516,6 +1590,82 @@
               ></button>
             </div>
           </div>
+          <div class="insights-period">
+            <div
+              id="insights-period"
+              class="switch"
+              role="group"
+              aria-label="Insights period"
+            >
+              <button
+                type="button"
+                class="switch-btn"
+                data-period="all"
+              >
+                All time
+              </button>
+              <button
+                type="button"
+                class="switch-btn"
+                data-period="day"
+              >
+                Day
+              </button>
+              <button
+                type="button"
+                class="switch-btn"
+                data-period="week"
+              >
+                Last week
+              </button>
+              <button
+                type="button"
+                class="switch-btn"
+                data-period="month"
+              >
+                Last month
+              </button>
+              <button
+                type="button"
+                class="switch-btn"
+                data-period="d90"
+              >
+                90 days
+              </button>
+              <button
+                type="button"
+                class="switch-btn"
+                data-period="year"
+              >
+                Past year
+              </button>
+              <button
+                type="button"
+                class="switch-btn"
+                data-period="custom"
+              >
+                Custom
+              </button>
+            </div>
+            <div
+              id="insights-custom"
+              class="custom-period"
+              hidden
+            >
+              <label
+                >From
+                <input
+                  type="date"
+                  id="insights-from"
+              /></label>
+              <label
+                >To
+                <input
+                  type="date"
+                  id="insights-to"
+              /></label>
+            </div>
+          </div>
           <div class="insights-grid">
             <article class="insight-card">
               <h3>Profit / Loss by Day of Week</h3>
@@ -1529,6 +1679,14 @@
               <h3>Profit / Loss by Time of Day</h3>
               <p class="sub">By entry time.</p>
               <div id="time-insight" data-anim></div>
+            </article>
+            <article class="insight-card insight-wide">
+              <h3>Risk and R-multiples</h3>
+              <p class="sub">
+                R is a trade's net result divided by its initial risk: what the
+                first stop would have lost.
+              </p>
+              <div id="r-insight" data-anim></div>
             </article>
             <article class="insight-card">
               <h3>Long vs Short</h3>
@@ -2100,6 +2258,7 @@
             <a href="#set-friday">Friday</a>
             <a href="#settings-notify">Alerts</a>
             <a href="#settings-risk">Risk</a>
+            <a href="#set-bots">Bots</a>
             <a href="#set-backup">Backup</a>
             <a href="#set-look">Look</a>
             <a href="#set-privacy">Privacy</a>
@@ -2649,6 +2808,24 @@
             class="form-msg"
             role="status"
           ></p>
+          <div class="settings-divider"></div>
+          <div id="set-bots">
+            <h2>Bot Names</h2>
+            <p class="sub">
+              Give each magic number a name. Trades, Review, Insights, search
+              and exports show it, for everyone who uses the Journal. Leave a
+              name empty to go back to the number.
+            </p>
+          </div>
+          <div
+            id="bot-rows"
+            class="bot-rows"
+          ></div>
+          <p
+            id="bot-msg"
+            class="form-msg"
+            role="status"
+          ></p>
           <div
             id="backup-section"
             hidden
@@ -3019,6 +3196,6 @@
       <p><kbd>?</kbd> this help</p>
       <p><kbd>Esc</kbd> close</p>
     </div>
-    <script src="/app.js?v=78"></script>
+    <script src="/app.js?v=79"></script>
   </body>
 </html>

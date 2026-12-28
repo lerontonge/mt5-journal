@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 STALE_SECONDS = 30
 
 ENTRY_IN = 0
@@ -22,6 +24,10 @@ REASONS = {
     9: "split",
 }
 
+# A trade closed by its stop or target says at which level: "[sl 4012.254]".
+LEVEL_COMMENT = re.compile(r"^\[(sl|tp)\s+([0-9]+(?:\.[0-9]+)?)", re.IGNORECASE)
+MIN_RATE_PROFIT = 1.0  # smaller results are rounded too coarsely to tell what a price move is worth
+
 CASH_TYPES = {2, 3, 4, 5, 6, 12, 15, 16, 17}
 
 TRADE_MODE_REAL = 2  # MetaTrader's account_info().trade_mode: 0 demo, 1 contest, 2 real
@@ -40,7 +46,7 @@ def is_demo(account: dict, labels: list[str]) -> bool:
     return bool(labels) and all(demo_folder(label) for label in labels)
 
 
-def build_state(terminals: list[dict], snapshots: dict[str, dict], notes: dict[str, dict], now: float, archive=None) -> dict:
+def build_state(terminals: list[dict], snapshots: dict[str, dict], notes: dict[str, dict], now: float, archive=None, stops: dict[str, dict] | None = None) -> dict:
     terminal_rows = []
     by_account: dict[tuple, dict] = {}
 
@@ -100,7 +106,7 @@ def build_state(terminals: list[dict], snapshots: dict[str, dict], notes: dict[s
     for (login, server), bundle in sorted(by_account.items(), key=lambda item: item[0]):
         account = bundle["account"]
         demo = is_demo(account, bundle["terminals"])
-        built, cashflows = group_account(account, bundle["deals"], bundle["positions"])
+        built, cashflows = group_account(account, bundle["deals"], bundle["positions"], stops)
         for trade in built:
             journal = notes.get(trade["key"]) or {}
             trade["note"] = journal.get("note") or ""
@@ -133,7 +139,7 @@ def build_state(terminals: list[dict], snapshots: dict[str, dict], notes: dict[s
     return {"terminals": terminal_rows, "accounts": accounts, "trades": trades, "as_of": now}
 
 
-def group_account(account: dict, deals: list[dict], positions: list[dict]) -> tuple[list[dict], list[dict]]:
+def group_account(account: dict, deals: list[dict], positions: list[dict], stops: dict[str, dict] | None = None) -> tuple[list[dict], list[dict]]:
     login = int(account["login"])
     server = str(account["server"])
     name = account.get("name") or ""
@@ -173,14 +179,16 @@ def group_account(account: dict, deals: list[dict], positions: list[dict]) -> tu
             position_id=position_id,
             deals=buckets.get(position_id, []),
             position=open_positions.get(position_id),
+            levels=(stops or {}).get(f"{login}:{position_id}") or {},
         )
         if trade is not None:
             trades.append(trade)
+    _add_risk(trades)
     cashflows.sort(key=lambda row: row["time"], reverse=True)
     return trades, cashflows
 
 
-def _trade_from_bucket(*, login, server, name, currency, position_id, deals, position) -> dict | None:
+def _trade_from_bucket(*, login, server, name, currency, position_id, deals, position, levels) -> dict | None:
     deals = sorted(deals, key=lambda deal: (int(deal.get("time") or 0), int(deal.get("ticket") or 0)))
     ins = [deal for deal in deals if _is_in(deal)]
     outs = [deal for deal in deals if _is_out(deal)]
@@ -226,8 +234,18 @@ def _trade_from_bucket(*, login, server, name, currency, position_id, deals, pos
         volume = round(sum(_num(deal.get("volume")) for deal in outs), 2) if outs else volume_in
         last_out = outs[-1] if outs else deals[-1]
         exit_reason = REASONS.get(int(last_out.get("reason") or 0), "")
-        sl = None
-        tp = None
+        hit = {}
+        for deal in outs:
+            found = LEVEL_COMMENT.match((deal.get("comment") or "").strip())
+            if found:
+                hit[found[1].lower()] = _num(found[2])
+        sl = hit.get("sl") or _last_level(levels, "sl")
+        tp = hit.get("tp") or _last_level(levels, "tp")
+
+    # What a price move of 1.0 earned per lot, measured on this trade's own results: (profit, lots x move).
+    moves = [(_num(deal.get("profit")), _num(deal.get("volume")) * abs(_num(deal.get("price")) - open_price)) for deal in outs]
+    if position is not None:
+        moves.append((_num(position.get("profit")), _num(position.get("volume")) * abs(_num(position.get("price_current")) - open_price)))
 
     return {
         "key": f"{login}:{position_id}",
@@ -258,7 +276,43 @@ def _trade_from_bucket(*, login, server, name, currency, position_id, deals, pos
         "settled": position is None and bool(outs),  # closed and its closing deal (with the profit) is in the history
         "sl": sl,
         "tp": tp,
+        "initial_sl": _num(levels.get("order_sl")) or _num(levels.get("first_sl")) or None,
+        "initial_tp": _num(levels.get("order_tp")) or _num(levels.get("first_tp")) or None,
+        "_rate": (sum(abs(profit) for profit, _ in moves), sum(move for _, move in moves)),
+        "_entry": open_price,
     }
+
+
+def _last_level(levels: dict, name: str) -> float | None:
+    """The level the position had when it was last seen; 0 there means it had none. Never seen: as it was opened."""
+    last = levels.get(name)
+    if last is None:
+        last = levels.get(f"order_{name}")
+    return _num(last) or None
+
+
+def _add_risk(trades: list[dict]) -> None:
+    """Initial risk (what the first stop would have lost, before costs) and the R-multiple (net result / that risk).
+
+    The money value of a price move comes from the trade's own profit, or, when that is too small to tell, from the
+    account's other trades in the symbol. Left empty when there was no stop, or when it did not limit a loss.
+    """
+    symbols: dict[str, list[float]] = {}
+    for trade in trades:
+        total = symbols.setdefault(trade["symbol"], [0.0, 0.0])
+        total[0] += trade["_rate"][0]
+        total[1] += trade["_rate"][1]
+    for trade in trades:
+        own, entry, stop = trade.pop("_rate"), trade.pop("_entry"), trade["initial_sl"]
+        trade["risk"] = trade["r"] = None
+        distance = (entry - stop if trade["side"] == "long" else stop - entry) if stop else 0.0
+        profit, move = own if own[0] >= MIN_RATE_PROFIT and own[1] > 0 else symbols[trade["symbol"]]
+        if distance <= 0 or profit < MIN_RATE_PROFIT or move <= 0:
+            continue
+        risk = distance * trade["volume_in"] * profit / move
+        if risk >= 0.005:
+            trade["risk"] = _money(risk)
+            trade["r"] = round(trade["net"] / risk, 2) + 0.0
 
 
 def _is_in(deal: dict) -> bool:
