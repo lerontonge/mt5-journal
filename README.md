@@ -110,6 +110,16 @@ Nothing leaves your computer except the price lookups for your investments. Pass
 - You get a notification (bell, Telegram or ntfy) with what was done. Each run and each decision is logged in `data/logs/friday.log`.
 - MetaTrader only accepts these orders while its **Algo Trading** button is on. If the Journal wasn't running at the chosen time, it still runs until 5:00 PM New York.
 
+### Kill switch
+- On the Dashboard (admins only): **Stop all accounts…**, or **Stop…** next to one account. In the Demo view it covers the demo accounts, never both at once.
+- Two options:
+  - **Pause trading:** deletes every pending order and switches **Algo Trading** off in every connected terminal of the account. Open positions stay open.
+  - **Pause trading and close positions:** the same, and closes every open position at the market price, in profit or in loss.
+- It runs only when you press it and confirm; the confirmation lists the accounts it covers. A terminal that doesn't answer within 20 seconds is skipped, and the command is withdrawn so it can't run later.
+- Afterwards it shows, per account, what was deleted and closed, what is still there and anything that failed. Every use is logged in `data/logs/kill.log`.
+- MetaTrader takes the Journal's orders only while Algo Trading is on. If it is off and something must be deleted or closed, it goes on for a few seconds and then off again.
+- To let bots trade again, press **Algo Trading** in MetaTrader. The kill switch doesn't stop trades you place by hand, or bots on another PC or VPS.
+
 ### Getting around
 - **Quick search:** the magnifier at the top, or **Ctrl + K**, finds pages, settings and trades. Press **?** for the other keys.
 - **Summary bar:** once you scroll down, a slim bar keeps the page name, floating profit and today's result in view. Tap it to go back to the top.

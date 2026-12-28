@@ -277,6 +277,7 @@ function renderBook() {
   renderReview();
   renderWatchlist();
   renderFriday();
+  renderKillCard();
   renderServerLive();
 }
 function renderBookSwitch() {
@@ -5217,6 +5218,187 @@ function bindFriday() {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Kill switch (admins): choose an option, confirm it, then see what was done on each account.
+// Nothing is sent before the red button on the confirmation, and it covers exactly the accounts listed there.
+// ---------------------------------------------------------------------------------------------
+let killState = null;
+let killLoaded = 0;
+let killAsk = null; // { keys, mode } while the dialog asks; null while it shows a report
+let killSending = false;
+
+const plural = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
+
+async function loadKill(force) {
+  if (!me || !me.admin || (!force && Date.now() - killLoaded < 10000)) return;
+  killLoaded = Date.now();
+  try { killState = await api("GET", "/api/kill"); renderKillCard(); } catch (error) {}
+}
+function killRows() { return ((killState && killState.accounts) || []).filter((row) => row.demo === (book === "demo")); }
+function killFacts(row) {
+  if (!row.terminals.length) return "MetaTrader isn't connected";
+  const on = row.terminals.filter((terminal) => terminal.algo).length;
+  const algo = row.terminals.some((terminal) => terminal.algo == null) ? "Algo Trading unknown" : on === 0 ? "Algo Trading off" : on === row.terminals.length ? "Algo Trading on" : `Algo Trading on in ${on} of ${row.terminals.length} terminals`;
+  return `${algo} · ${plural(row.positions || 0, "open position")}${row.orders == null ? "" : ` · ${plural(row.orders, "pending order")}`}`;
+}
+
+function renderKillCard() {
+  const card = $("kill-card");
+  const rows = killRows();
+  card.hidden = !(killState && killState.can_use && rows.length);
+  if (card.hidden) return;
+  const running = killState.report && killState.report.running;
+  const live = rows.filter((row) => row.terminals.length);
+  const report = killState.report;
+  setHtml(card, `
+    <div class="kill-head">
+      <div><h2>Kill Switch</h2><p class="sub">Stop trading now. You choose what it does and confirm first.</p></div>
+      <button type="button" class="danger-solid" data-kill="all" ${running || !live.length ? "disabled" : ""}>Stop ${esc(allAccountsLabel().toLowerCase())}…</button>
+    </div>
+    <ul class="kill-list">${rows.map((row) => `<li>
+      <span><strong>${esc(row.login)}</strong><small>${esc(killFacts(row))}</small></span>
+      <button type="button" class="ghost small" data-kill="${esc(row.key)}" aria-label="Stop account ${esc(row.login)}" ${running || !row.terminals.length ? "disabled" : ""}>Stop…</button>
+    </li>`).join("")}</ul>
+    ${report ? `<p class="sub kill-last">${running ? "Running now" : `Last used ${esc(when(report.at))}`} · <button type="button" class="linkish" data-kill-report>See what it did</button></p>` : ""}`);
+}
+
+async function openKill(target) {
+  await loadKill(true); // the dialog must show the accounts as they are now
+  const rows = killRows().filter((row) => target === "all" || row.key === target);
+  if (!rows.length) return;
+  killAsk = { keys: rows.map((row) => row.key), rows, mode: null, all: target === "all" };
+  renderKillDialog();
+  $("kill-dialog").showModal();
+}
+
+function renderKillDialog(note = "") {
+  const body = $("kill-body");
+  if (!killAsk) { renderKillReport(); return; }
+  const { rows, mode, all } = killAsk;
+  const live = rows.filter((row) => row.terminals.length);
+  const title = all ? allAccountsLabel() : `Account ${rows[0].login}`;
+  const list = `<ul class="kill-list">${rows.map((row) => `<li><span><strong>${esc(row.login)}</strong><small>${esc(killFacts(row))}${row.unreached.length ? ` · ${esc(row.unreached.join(", "))} is open but not connected, so it can't be paused from here` : ""}</small></span></li>`).join("")}</ul>`;
+  if (!mode) {
+    body.innerHTML = `
+      <h2 id="kill-title">Stop ${esc(title.toLowerCase())}</h2>${list}
+      <button type="button" class="kill-option" data-kill-mode="pause"><strong>Pause trading</strong><small>Delete pending orders and switch Algo Trading off. Open positions stay open.</small></button>
+      <button type="button" class="kill-option close" data-kill-mode="close"><strong>Pause trading and close positions</strong><small>The same, and close every open position at the market price.</small></button>
+      <div class="kill-actions"><button type="button" class="ghost" data-kill-cancel>Cancel</button></div>`;
+    return;
+  }
+  const off = live.flatMap((row) => row.terminals.filter((terminal) => terminal.algo === false).map((terminal) => terminal.label));
+  const count = live.reduce((sum, row) => sum + (row.positions || 0), 0);
+  body.innerHTML = `
+    <h2 id="kill-title">${mode === "close" ? `Close ${plural(count, "open position")} and pause trading?` : "Pause trading?"}</h2>
+    ${list}
+    <ul class="kill-points">
+      <li>Every pending order is deleted, including any you placed by hand.</li>
+      ${mode === "close" ? "<li><b>Every open position is closed at the market price, in profit or in loss. This can't be undone.</b></li>" : "<li>Open positions stay open with their stop loss and take profit, but bots no longer manage them.</li>"}
+      <li>Algo Trading goes off in every connected terminal of ${live.length === 1 ? "this account" : "these accounts"}. Bots stay stopped until you switch it on again in MetaTrader.</li>
+      ${off.length ? `<li>Algo Trading is off now in ${esc(off.join(", "))}. If something has to be deleted or closed there, it goes on for a few seconds, and bots can act in that time.</li>` : ""}
+      ${live.length < rows.length ? "<li>Accounts whose MetaTrader isn't connected can't be stopped from here.</li>" : ""}
+    </ul>
+    <p class="form-msg" role="alert">${esc(note)}</p>
+    <div class="kill-actions">
+      <button type="button" class="ghost" data-kill-back autofocus ${killSending ? "disabled" : ""}>Back</button>
+      <button type="button" class="danger-solid" data-kill-go ${killSending || !live.length ? "disabled" : ""}>${mode === "close" ? "Yes, close and pause" : "Yes, pause trading"}</button>
+    </div>`;
+  body.querySelector("[data-kill-back]").focus();
+}
+
+function killItems(items, word, verb) {
+  if (!items.length) return "";
+  return `<li>${plural(items.length, word)} ${verb}<small>${items.map((item) => `${esc(item.symbol)} ${esc(item.volume)} #${esc(item.ticket)}${item.profit == null ? "" : ` (about ${esc(amount("trades", item.profit))})`}`).join(", ")}</small></li>`;
+}
+function killAccountHtml(row, mode) {
+  const of = (kind, test) => row.items.filter((item) => item.kind === kind && test(item));
+  const lines = [];
+  if (row.running) lines.push("<li>Working…</li>");
+  else {
+    const off = row.terminals.filter((terminal) => terminal.paused).map((terminal) => terminal.label);
+    const on = row.terminals.filter((terminal) => !terminal.paused).map((terminal) => terminal.label);
+    if (off.length) lines.push(`<li>Algo Trading off: ${esc(off.join(", "))}</li>`);
+    if (on.length) lines.push(`<li class="bad">Not confirmed off: ${esc(on.join(", "))}. Check it in MetaTrader.</li>`);
+    lines.push(killItems(of("order", (item) => item.ok), "pending order", "deleted"));
+    lines.push(killItems(of("position", (item) => item.ok), "position", "closed"));
+    lines.push(killItems(row.items.filter((item) => item.gone), "item", "already gone when it got there"));
+    if (row.left && !row.items.length && !row.left.orders.length) lines.push(`<li>No pending orders${mode === "close" ? " or open positions" : ""} to clear</li>`);
+    if (row.left && row.left.orders.length) lines.push(`<li class="bad">${plural(row.left.orders.length, "pending order")} still there</li>`);
+    if (row.left && row.left.positions.length) lines.push(`<li class="${mode === "close" ? "bad" : ""}">${plural(row.left.positions.length, "position")} still open</li>`);
+    if (!row.left && row.terminals.length) lines.push(`<li class="bad">What is left couldn't be read. Check MetaTrader.</li>`);
+    row.items.filter((item) => !item.ok && !item.gone).forEach((item) => lines.push(`<li class="bad">${esc(item.symbol)} #${esc(item.ticket)}: ${esc(item.error)}</li>`));
+    row.errors.forEach((error) => lines.push(`<li class="bad">${esc(error)}</li>`));
+  }
+  return `<article class="kill-result ${row.running ? "" : row.ok ? "ok" : "bad"}">
+    <h3>${esc(row.login)}${row.demo ? " · Demo" : ""}<span>${row.running ? "Working" : row.ok ? "Done" : "Needs your attention"}</span></h3>
+    <ul>${lines.join("")}</ul></article>`;
+}
+function renderKillReport(note = "") {
+  const report = killState && killState.report;
+  if (!report) return;
+  setHtml($("kill-body"), `
+    <h2 id="kill-title">${report.running ? "Stopping…" : "What the kill switch did"}</h2>
+    <p class="sub">${report.mode === "close" ? "Pause trading and close positions" : "Pause trading"} · ${esc(when(report.at))} · ${esc(report.by)}</p>
+    <div role="status">${report.accounts.map((row) => killAccountHtml(row, report.mode)).join("")}</div>
+    <p class="sub">To let bots trade again, press Algo Trading in MetaTrader.</p>
+    <p class="form-msg" role="alert">${esc(note)}</p>
+    <div class="kill-actions"><button type="button" class="ghost" data-kill-cancel>Close</button></div>`);
+}
+
+async function sendKill() {
+  if (killSending || !killAsk || !killAsk.mode) return;
+  const ask = killAsk;
+  killSending = true;
+  renderKillDialog();
+  let problem = "";
+  try {
+    const answer = await api("POST", "/api/kill", { mode: ask.mode, accounts: ask.keys, confirmed: true });
+    killState.report = answer.report;
+  } catch (error) {
+    problem = error.status ? error.message : "No answer from the Journal. It may still have started: close this and look under \u201cSee what it did\u201d before trying again.";
+  }
+  killSending = false;
+  if (problem) { renderKillDialog(problem); return; }
+  killAsk = null;
+  followKill();
+}
+let killFollowing = false;
+async function followKill() {
+  if (killFollowing) return;
+  killFollowing = true;
+  let note = "";
+  while (killState && killState.report) {
+    if (!killAsk) renderKillReport(note);
+    renderKillCard();
+    if (!killState.report.running && !note) break;
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    try { killState = await api("GET", "/api/kill"); note = ""; }
+    catch (error) { note = "The Journal isn't answering. It carries on by itself; this updates when it is back."; }
+  }
+  killFollowing = false;
+  refresh();
+  setTimeout(() => loadKill(true), 3000); // the terminals report their new counts within a few seconds
+}
+
+function bindKill() {
+  const dialog = $("kill-dialog");
+  $("kill-card").addEventListener("click", (event) => {
+    const stop = event.target.closest("[data-kill]");
+    if (stop) return openKill(stop.dataset.kill);
+    if (event.target.closest("[data-kill-report]")) { killAsk = null; renderKillReport(); dialog.showModal(); followKill(); }
+  });
+  dialog.addEventListener("click", (event) => {
+    const mode = event.target.closest("[data-kill-mode]");
+    if (mode && killAsk) { killAsk.mode = mode.dataset.killMode; renderKillDialog(); }
+    else if (event.target.closest("[data-kill-back]") && killAsk) { killAsk.mode = null; renderKillDialog(); }
+    else if (event.target.closest("[data-kill-go]")) sendKill();
+    else if (event.target.closest("[data-kill-cancel]")) dialog.close();
+  });
+  dialog.addEventListener("cancel", (event) => { if (killSending) event.preventDefault(); });
+  dialog.addEventListener("close", () => { killAsk = null; });
+  dialog.addEventListener("keydown", (event) => event.stopPropagation()); // page shortcuts stay out of it
+}
+
+// ---------------------------------------------------------------------------------------------
 // News: economic calendar (impact levels from Forex Factory) and headlines about USD, gold and US indices.
 // ---------------------------------------------------------------------------------------------
 let newsData = null;
@@ -5775,7 +5957,7 @@ async function refreshEverything() {
   if (name === "news") jobs.push(loadNews(true));
   if (name === "portfolio") jobs.push(loadPortfolio().then(() => refreshPortPrices(true)));
   if (name === "settings") jobs.push(loadNotifySettings(), loadFriday(true), loadBackupStatus(), loadNetwork(), loadTelegram());
-  if (name === "overview") jobs.push(loadFriday(true));
+  if (name === "overview") jobs.push(loadFriday(true), loadKill(true));
   dashStamp = "";
   tableStamp = "";
   reviewStamp = "";
@@ -6245,6 +6427,7 @@ async function startJournal() {
   bindNotifySettings();
   bindTelegram();
   bindFriday();
+  bindKill();
   bindNews();
   bindAccountSettings();
   bindAutolock();
@@ -6257,6 +6440,7 @@ async function startJournal() {
   loadNetwork();
   loadTelegram();
   loadFriday(true);
+  loadKill(true);
   renderSessionClocks();
   // Wait for the first data (and the fonts) before showing anything, so the page appears once, complete.
   const ready = Promise.all([refresh(), loadRisk(true), document.fonts ? document.fonts.ready.catch(() => {}) : null]);
@@ -6266,7 +6450,7 @@ async function startJournal() {
   setInterval(refresh, 3000);
   setInterval(renderServerLive, 5000);
   setInterval(renderGreeting, 60000);
-  setInterval(() => { if (!$("page-overview").hidden) loadRisk(false); }, 15000);
+  setInterval(() => { if (!$("page-overview").hidden) { loadRisk(false); loadKill(false); } }, 15000);
   if (deviceNotifyOn() && "serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
 }
 
@@ -6327,6 +6511,7 @@ const CMD_ITEMS = [
   { q: "review stats growth", label: "Review", hint: "", go: () => jumpTo("review") },
   { q: "sessions london new york tokyo", label: "Market sessions", hint: "", go: () => jumpTo("sessions") },
   { q: "notifications alerts bell", label: "Notification settings", hint: "", go: () => goTo("settings", "#settings-notify") },
+  { q: "kill switch stop pause close all emergency", label: "Kill switch", hint: "", go: () => goTo("overview", "#kill-card") },
   { q: "risk limits drawdown", label: "Risk alerts", hint: "", go: () => goTo("settings", "#settings-risk") },
 ];
 let cmdIndex = 0;
@@ -6335,6 +6520,7 @@ function commandMatches(query) {
   const q = query.trim().toLowerCase();
   const items = CMD_ITEMS.filter((item) => {
     if (item.label === "Portfolio" && me && !me.portfolio) return false;
+    if (item.label === "Kill switch" && !(me && me.admin)) return false;
     return !q || item.q.includes(q) || item.label.toLowerCase().includes(q);
   });
   const found = q.length >= 2

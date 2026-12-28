@@ -263,7 +263,7 @@
     </script>
     <link
       rel="stylesheet"
-      href="/styles.css?v=65"
+      href="/styles.css?v=66"
     />
   </head>
   <body>
@@ -667,6 +667,12 @@
           id="risk-card"
           class="risk-card"
           aria-label="Risk today"
+          hidden
+        ></section>
+        <section
+          id="kill-card"
+          class="risk-card kill-card"
+          aria-label="Kill switch"
           hidden
         ></section>
         <section
@@ -2957,6 +2963,13 @@
         <p class="cmd-hint">Enter to open · Esc to close · ? for shortcuts</p>
       </div>
     </div>
+    <dialog
+      id="kill-dialog"
+      class="kill-dialog"
+      aria-labelledby="kill-title"
+    >
+      <div id="kill-body"></div>
+    </dialog>
     <div
       id="help-pop"
       class="help-pop"
@@ -2969,6 +2982,6 @@
       <p><kbd>?</kbd> this help</p>
       <p><kbd>Esc</kbd> close</p>
     </div>
-    <script src="/app.js?v=73"></script>
+    <script src="/app.js?v=74"></script>
   </body>
 </html>

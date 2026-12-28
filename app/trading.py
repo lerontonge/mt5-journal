@@ -1,4 +1,4 @@
-"""Orders the journal sends to MetaTrader on your behalf (used by the Friday close-out).
+"""Orders the journal sends to MetaTrader on your behalf (the Friday close-out and the kill switch).
 
 The server drops a command file in data/commands/<terminal id>/; that terminal's worker - the process that
 is attached to MetaTrader - picks it up, runs it and writes a .result file next to it. Commands:
@@ -6,6 +6,7 @@ is attached to MetaTrader - picks it up, runs it and writes a .result file next 
   {"id": ..., "action": "remove_orders"}                    delete every pending order
   {"id": ..., "action": "close_profitable"}                 close positions whose profit + swap > 0 right now
   {"id": ..., "action": "close_positions", "tickets": [..]}  close these positions (after you approved them)
+  {"id": ..., "action": "kill", "expires": ..., ...}         the kill switch, after you confirmed it (killswitch.py)
 
 MetaTrader only accepts these while the terminal's "Algo Trading" button is on.
 """
@@ -25,7 +26,7 @@ def commands_dir(snap_path: Path) -> Path:
     return snap_path.parent.parent / "commands" / snap_path.stem
 
 
-def process_commands(mt5, folder: Path, clock=time.time) -> int:
+def process_commands(mt5, folder: Path, clock=time.time, kill=None) -> int:
     """Run waiting commands (called by the worker on every pass while it is attached). Returns how many ran."""
     if not folder.exists():
         return 0
@@ -35,11 +36,17 @@ def process_commands(mt5, folder: Path, clock=time.time) -> int:
             command = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
-        if clock() - float(command.get("created", 0)) > COMMAND_MAX_AGE:
+        if command.get("action") == "kill":
+            # Taken by renaming it, so the server can tell "not started" (it withdraws the file) from "running".
+            try:
+                path = path.replace(path.with_suffix(".running"))
+            except OSError:
+                continue  # withdrawn just now
+        if clock() - float(command.get("created", 0)) > COMMAND_MAX_AGE or clock() > float(command.get("expires") or clock()):
             result = {"ok": False, "error": "Not run: the command was too old", "items": []}
         else:
             try:
-                result = run_command(mt5, command)
+                result = kill(command) if kill and command.get("action") == "kill" else run_command(mt5, command)
             except Exception as error:  # noqa: BLE001 - report it rather than crash the worker
                 result = {"ok": False, "error": str(error), "items": []}
         result.update(id=command.get("id"), action=command.get("action"), finished=clock())
@@ -72,14 +79,14 @@ def run_command(mt5, command: dict) -> dict:
     return {"ok": all(item["ok"] for item in items), "error": None, "items": items}
 
 
-def remove_order(mt5, order) -> dict:
-    request = {"action": mt5.TRADE_ACTION_REMOVE, "order": int(order.ticket), "comment": COMMENT}
+def remove_order(mt5, order, comment: str = COMMENT) -> dict:
+    request = {"action": mt5.TRADE_ACTION_REMOVE, "order": int(order.ticket), "comment": comment}
     result = mt5.order_send(request)
     item = {"ticket": int(order.ticket), "symbol": order.symbol, "volume": float(order.volume_current), "price": float(order.price_open)}
     return _outcome(mt5, item, result)
 
 
-def close_position(mt5, position) -> dict:
+def close_position(mt5, position, comment: str = COMMENT) -> dict:
     buy = int(position.type) == mt5.POSITION_TYPE_BUY
     tick = mt5.symbol_info_tick(position.symbol)
     item = {
@@ -101,7 +108,7 @@ def close_position(mt5, position) -> dict:
         "price": float(tick.bid if buy else tick.ask),
         "deviation": DEVIATION,
         "magic": int(position.magic),
-        "comment": COMMENT,
+        "comment": comment,
         "type_time": mt5.ORDER_TIME_GTC,
     }
     result = None
