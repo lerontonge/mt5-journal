@@ -3,7 +3,7 @@
 A background thread looks at the journal state every few seconds. Trades that closed since the last look become
 notifications (several closing together on one account become one). They are kept in SQLite for the bell in the
 page, and - for users who switched it on - also sent as phone push messages through ntfy (https://ntfy.sh) and by
-their own Telegram bot. Telegram gets a longer text (render's `detail`); the bell, pop-ups and ntfy stay short.
+their own Telegram bot. Telegram gets its own layout (render's `detail`): a few short lines, each led by an emoji.
 """
 
 from __future__ import annotations
@@ -46,7 +46,7 @@ EXTRA_DEFAULTS = {
 NEWS_CURRENCIES = ("USD", "EUR", "GBP", "JPY", "CNY", "CAD", "AUD", "NZD", "CHF")
 OLD_REPORT_TIME = "18:00"  # the default when both reports shared one time
 TELEGRAM_LIMIT = 4096  # characters in one message
-MESSAGE_TRADES = 10  # trades spelled out when several close together
+MESSAGE_SYMBOLS = 6  # symbols listed when several trades close together
 TIME_TEXT = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 
 
@@ -287,11 +287,6 @@ def _num(value) -> float:
         return 0.0
 
 
-def costs(trade: dict) -> float:
-    """Commission, swap and fees of a trade (negative when they cost money)."""
-    return round(sum(_num(trade.get(key)) for key in ("commission", "swap", "fee")), 2)
-
-
 def trade_item(trade: dict, names: dict | None = None) -> dict:
     """What a notification keeps of a closed trade. `names` are the bots' names by magic number."""
     magic = int(_num(trade.get("magic")))
@@ -306,16 +301,9 @@ def trade_item(trade: dict, names: dict | None = None) -> dict:
         "open_price": trade.get("open_price"),
         "close_price": trade.get("close_price"),
         "held": closed - opened if opened and closed >= opened else None,
-        "costs": costs(trade),
         "r": trade.get("r"),
         "bot": str((names or {}).get(str(magic)) or "") if magic else "",
     }
-
-
-def _price(value) -> str:
-    text = f"{_num(value):,.5f}".rstrip("0")
-    whole, _, decimals = text.partition(".")
-    return f"{whole}.{decimals.ljust(2, '0')}"
 
 
 def _held(seconds) -> str:
@@ -331,24 +319,24 @@ def _held(seconds) -> str:
     return f"{days}d {hours}h" if hours else f"{days}d"
 
 
-def _trade_facts(trade: dict) -> list[str]:
-    """Side and size, prices, time held, how it ended: whatever is known."""
-    parts = []
+EXIT_MARKS = {"take profit": "🎯", "stop loss": "🛑", "stop out": "🚨"}
+
+
+def _mark(value: float) -> str:
+    """Green for a gain, red for a loss, white for neither."""
+    return "🟢" if value > 0 else "🔴" if value < 0 else "⚪"
+
+
+def _trade_facts(trade: dict) -> str:
+    """Side and size, time held, result in R, bot: whatever is known, on one line."""
     size = f"{_num(trade.get('volume')):g} lot" if trade.get("volume") else ""
-    head = " ".join(part for part in (str(trade.get("side") or "").capitalize(), size) if part)
-    if head:
-        parts.append(head)
-    if trade.get("open_price") and trade.get("close_price"):
-        parts.append(f"{_price(trade['open_price'])} → {_price(trade['close_price'])}")
+    parts = [" ".join(part for part in (str(trade.get("side") or "").capitalize(), size) if part)]
     if trade.get("held") is not None:
         parts.append(_held(trade["held"]))
-    if trade.get("exit") in ("stop loss", "take profit", "stop out"):
-        parts.append(trade["exit"])
     if trade.get("r") is not None:
         parts.append(f"{_num(trade['r']):+.2f}R")
-    if trade.get("bot"):
-        parts.append(trade["bot"])
-    return parts
+    parts.append(trade.get("bot") or "")
+    return " · ".join(part for part in parts if part)
 
 
 def _percent(part: float, whole: float) -> str:
@@ -356,8 +344,12 @@ def _percent(part: float, whole: float) -> str:
     return f" ({share:+.2f}%)" if share else ""  # too small to show: leave it out
 
 
-def _account_name(row: dict, login=None) -> str:
-    return " ".join(str(part) for part in (row.get("login") or login, row.get("name")) if part)
+def _account_name(row: dict, rows, login=None) -> str:
+    """The account's name; its number instead when it has no name, or with it when another account has the same one."""
+    number, name = str(row.get("login") or login or ""), row.get("name") or ""
+    if name and sum(other.get("name") == name for other in rows) < 2:
+        return name
+    return f"{number} {name}".strip()
 
 
 def _plural(count: int, word: str = "trade") -> str:
@@ -435,117 +427,85 @@ def _balance_change(rows: list[dict], currency: str) -> str:
 
 
 def _report_detail(data: dict, user: dict) -> str:
-    """The Telegram version of a report: totals, every account with its balance, then the closed trades."""
+    """The Telegram version of a report: the result, the balance, then one line per account."""
     accounts = [a for login, a in (data.get("accounts") or {}).items() if allowed(user, login)]
     accounts.sort(key=lambda a: str(a.get("login")))
-    currencies = sorted({a.get("currency") or "USD" for a in accounts})
     blocks = []
-    for currency in currencies:
+    for currency in sorted({a.get("currency") or "USD" for a in accounts}):
         mine = [a for a in accounts if (a.get("currency") or "USD") == currency]
-        count = sum(int(a.get("trades") or 0) for a in mine)
-        wins, losses = (sum(int(a.get(key) or 0) for a in mine) for key in ("wins", "losses"))
-        lines = []
-        if count:
-            lines.append(f"{_plural(count)} closed: {wins} won, {losses} lost ({wins / count * 100:.0f}% won)")
-            won, lost = (sum(_num(a.get(key)) for a in mine) for key in ("won", "lost"))
-            parts = []
-            if wins:
-                parts.append(f"Average win {money(won / wins, currency)}")
-            if losses:
-                parts.append(f"Average loss {money(lost / losses, currency)}")
-            if wins and lost < 0:
-                parts.append(f"Profit factor {won / -lost:.2f}")
-            lines.append(" · ".join(parts))
+        count, wins, losses, opened = (sum(int(a.get(key) or 0) for a in mine) for key in ("trades", "wins", "losses", "open"))
+        lines = [f"📊 {_plural(count)} · {wins} won, {losses} lost ({wins / count * 100:.0f}%)" if count else "📊 No trades closed"]
+        if count > 1:
             best = max((a["best"] for a in mine if a.get("best")), key=lambda t: t["net"])
             worst = min((a["worst"] for a in mine if a.get("worst")), key=lambda t: t["net"])
-            parts = [f"Best {best['symbol']} {money(best['net'], currency)}"] if best["net"] > 0 else []
+            if best["net"] > 0:
+                lines.append(f"🏆 Best {best['symbol']} {money(best['net'], currency)}")
             if worst["net"] < 0:
-                parts.append(f"Worst {worst['symbol']} {money(worst['net'], currency)}")
-            lines.append(" · ".join(parts))
-            spent = round(sum(_num(a.get("costs")) for a in mine), 2)
-            if spent:
-                lines.append(f"Commission, swap and fees {money(spent, currency)} (already in the result)")
-            if any(a.get("manual_trades") for a in mine) and any(a.get("bot_trades") for a in mine):
-                bots, manual = (round(sum(_num(a.get(key)) for a in mine), 2) for key in ("bots", "manual"))
-                lines.append(f"Bots {money(bots, currency)} · Manual {money(manual, currency)}")
-        else:
-            lines.append("No trades closed")
-        lines.append(f"{'Total balance' if len(mine) > 1 else 'Balance'} {_balance_change(mine, currency)}")
-        blocks.append("\n".join(line for line in lines if line))
-        symbols: dict[str, dict] = {}
-        for account in mine:
-            for symbol, row in (account.get("symbols") or {}).items():
-                total = symbols.setdefault(symbol, {"net": 0.0, "trades": 0, "wins": 0})
-                for key in total:
-                    total[key] += row[key]
-        if len(symbols) > 1:
-            rows = sorted(symbols.items(), key=lambda item: -item[1]["net"])
-            blocks.append("By symbol\n" + "\n".join(
-                f"{symbol} {money(round(row['net'], 2), currency)} ({_plural(row['trades'])}, {row['wins']} won)" for symbol, row in rows[:12]
-            ))
-    for account in accounts:
-        currency = account.get("currency") or "USD"
-        count = int(account.get("trades") or 0)
-        lines = [_account_name(account)]
-        lines.append(f"{money(_num(account.get('net')), currency)} · {_plural(count)}, {int(account.get('wins') or 0)} won" if count else "No trades closed")
-        if len(accounts) > 1:
-            lines.append(f"Balance {_balance_change([account], currency)}")
-        if account.get("cash"):
-            lines.append(f"Deposits and withdrawals {money(_num(account['cash']), currency)}")
-        if account.get("open"):
-            lines.append(f"{_plural(int(account['open']), 'open trade')} {money(_num(account.get('floating')), currency)}")
-        if account.get("live") is False:
-            lines.append("MetaTrader was closed: these are its last figures")
+                lines.append(f"👎 Worst {worst['symbol']} {money(worst['net'], currency)}")
+        lines.append(f"💰 {_balance_change(mine, currency)}")
+        cash = round(sum(_num(a.get("cash")) for a in mine), 2)
+        if cash:
+            lines.append(f"🏦 Deposits and withdrawals {money(cash, currency)}")
+        if opened:
+            lines.append(f"⏳ {opened} open {money(round(sum(_num(a.get('floating')) for a in mine), 2), currency)}")
         blocks.append("\n".join(lines))
-    for account in accounts:  # last, so that a very long message loses trades and not balances
-        currency = account.get("currency") or "USD"
-        count = int(account.get("trades") or 0)
-        listed = account.get("list") or []
-        if not listed:
-            continue
-        lines = [f"{'Closed trades' if count == len(listed) else f'{len(listed)} biggest of {count} trades'} · {_account_name(account)}"]
-        times = [datetime.fromtimestamp(_num(trade.get("at"))) for trade in listed]
-        several_days = len({when.date() for when in times}) > 1  # Monday's report includes the weekend
-        for trade, when in zip(listed, times):
-            day = when.strftime("%a ") if several_days else ""
-            lines.append(f"{day}{_clock(_num(trade.get('at')))} {trade.get('symbol') or '?'} {money(_num(trade.get('net')), currency)}")
-            facts = _trade_facts(trade)
-            if facts:
-                lines.append("   " + " · ".join(facts))
+    if len(accounts) > 1:
+        lines = []
+        for account in accounts:
+            currency, net = account.get("currency") or "USD", _num(account.get("net"))
+            result = money(net, currency) if account.get("trades") else "no trades"
+            lines.append(f"{_mark(net)} {_account_name(account, accounts)}: {result} · {balance_text(_num(account.get('balance')), currency)}")
         blocks.append("\n".join(lines))
+    old = [_account_name(a, accounts) for a in accounts if a.get("live") is False]
+    if old:
+        blocks.append(f"⚠️ MetaTrader was closed, so these are last known figures: {', '.join(old)}")
     return "\n\n".join(blocks)
 
 
 def _closed_detail(data: dict, user: dict, login, currency: str, total: str) -> str:
-    """The Telegram version of a closed-trade message: the trade, its account's balance and day, the total."""
+    """The Telegram version of a closed-trade message: the trade, its account's balance and the day so far."""
     trades = data.get("trades") or []
     lines = []
     if len(trades) == 1:
-        lines.append(" · ".join(_trade_facts(trades[0])))
+        facts = _trade_facts(trades[0])
+        if facts:
+            lines.append(f"📋 {facts}")
+        ending = trades[0].get("exit")
+        if ending in EXIT_MARKS:
+            lines.append(f"{EXIT_MARKS[ending]} {ending.capitalize()}")
     else:
-        for trade in trades[:MESSAGE_TRADES]:
-            facts = " · ".join(_trade_facts(trade))
-            lines.append(f"{trade.get('symbol') or '?'} {money(_num(trade.get('net')), currency)}" + (f"\n   {facts}" if facts else ""))
-        if len(trades) > MESSAGE_TRADES:
-            lines.append(f"and {len(trades) - MESSAGE_TRADES} more")
-    spent = round(sum(_num(t.get("costs")) for t in trades), 2)
-    if spent:
-        lines.append(f"Commission, swap and fees {money(spent, currency)} (already in the result)")
-    lines.append("")
-    balances = {key: item for key, item in (data.get("balances") or {}).items() if allowed(user, key)}
+        symbols: dict[str, float] = {}
+        for trade in trades:
+            symbol = trade.get("symbol") or "?"
+            symbols[symbol] = round(symbols.get(symbol, 0) + _num(trade.get("net")), 2)
+        if len(symbols) > 1:
+            rows = sorted(symbols.items(), key=lambda item: -abs(item[1]))
+            lines += [f"{_mark(net)} {symbol} {money(net, currency)}" for symbol, net in rows[:MESSAGE_SYMBOLS]]
+            if len(rows) > MESSAGE_SYMBOLS:
+                lines.append(f"and {_plural(len(rows) - MESSAGE_SYMBOLS, 'more symbol')}")
+    balances = {key: row for key, row in (data.get("balances") or {}).items() if allowed(user, key)}
     account = balances.get(str(login))
     if account:
-        after = _num(account.get("balance"))
-        lines.append(_account_name(account, login))
-        lines.append(f"Balance {balance_text(after, currency)}{_percent(_num(data.get('net')), after - _num(data.get('net')))}")
-        if account.get("floating"):
-            lines.append(f"Open trades {money(_num(account['floating']), currency)}")
-    today = data.get("today")
-    if today:
-        lines.append(f"Today {money(_num(today.get('net')), currency)} · {_plural(int(today.get('trades') or 0))}, {int(today.get('wins') or 0)} won")
-    if len(balances) > 1 or not account:
-        lines += ["", total]
-    return "\n".join(lines).strip("\n")
+        after, net = _num(account.get("balance")), _num(data.get("net"))
+        lines.append(f"💰 {balance_text(after, currency)}{_percent(net, after - net)} · {_account_name(account, balances.values(), login)}")
+    else:
+        lines.append(f"💰 {total}")
+    today = data.get("today") or {}
+    if int(today.get("trades") or 0) > len(trades):  # otherwise it only repeats this result
+        lines.append(f"📅 Today {money(_num(today.get('net')), currency)} · {_plural(int(today['trades']))}")
+    return "\n".join(lines)
+
+
+def _telegram_mark(row: dict) -> str:
+    """The emoji a Telegram message starts with."""
+    data = row["data"]
+    if row["kind"] == "closed":
+        return _mark(_num(data.get("net")))
+    if row["kind"] == "risk":
+        return "🚨" if int(data.get("level") or 0) >= 2 else "⚠️"
+    if row["kind"] == "friday":
+        return "⚠️" if data.get("sweep") or data.get("pending") or (data.get("report") or {}).get("errors") else "🏁"
+    return {"report": "📅", "news": "📰"}.get(row["kind"], "🔔")
 
 
 def _render_news(data: dict) -> tuple[str, str]:
@@ -562,7 +522,7 @@ def _render_news(data: dict) -> tuple[str, str]:
 def render(row: dict, user: dict, detail: bool = False) -> dict:
     """Title and text of a notification, with the balance of the accounts this user can see.
 
-    `detail` gives the longer text for Telegram."""
+    `detail` gives the Telegram layout."""
     data = row["data"]
     currency = data.get("currency") or "USD"
     title = body = ""
@@ -612,12 +572,16 @@ def render(row: dict, user: dict, detail: bool = False) -> dict:
         title, body = "Test notification", "Notifications from the Journal are working."
     elif row["kind"] == "risk":
         title, body = _render_risk(data)
+        if detail:
+            body = body.replace(" · Balance", "\n💰 Balance")
     elif row["kind"] == "report":
         title, body = _render_report(data, user)
         if detail:
             body = _report_detail(data, user)
     elif row["kind"] == "news":
         title, body = _render_news(data)
+    if detail:
+        title = f"{_telegram_mark(row)} {title}"
     return {
         "id": row["id"],
         "ts": row["ts"],
@@ -664,7 +628,8 @@ def send_telegram(token: str, chat_id: str, title: str, body: str) -> None:
     text = f"{title}\n{body}"
     if len(text) > TELEGRAM_LIMIT:  # Telegram refuses longer ones: cut at a line and say so
         text = text[: TELEGRAM_LIMIT - 40].rsplit("\n", 1)[0] + "\n… more in the Journal"
-    telegram_call(token, "sendMessage", {"chat_id": chat_id, "text": text, "disable_web_page_preview": True})
+    bold = {"type": "bold", "offset": 0, "length": len(title.encode("utf-16-le")) // 2}  # Telegram counts UTF-16 units
+    telegram_call(token, "sendMessage", {"chat_id": chat_id, "text": text, "entities": [bold], "disable_web_page_preview": True})
 
 
 def link_telegram(token: str) -> dict:

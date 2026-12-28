@@ -100,11 +100,11 @@ def test_telegram(tmp_path, monkeypatch):
     note = main.notes_store.add("closed", 1, {"currency": "USD", "net": 5, "balances": {}, "trades": [{"key": "1:1", "symbol": "XAUUSD", "net": 5}]})
     w.push(note)
     import time; time.sleep(0.2)
-    assert sent and sent[0][1] == "42" and sent[0][2] == "XAUUSD closed +$5.00"
+    assert sent and sent[0][1] == "42" and sent[0][2] == "🟢 XAUUSD closed +$5.00"
     assert client.put("/api/notifications/telegram", json={"forget": True}).json()["has_token"] is False
 
 
-def test_telegram_gets_the_detail(tmp_path):
+def test_telegram_layout(tmp_path):
     users = UserStore(tmp_path)
     admin, _ = users.setup("LT", "1234")
     store = NotifyStore(tmp_path / "j.sqlite")
@@ -124,19 +124,17 @@ def test_telegram_gets_the_detail(tmp_path):
     w.check()
     import time; time.sleep(0.2)
     title, body = sent[0][2:]
-    assert title == "XAUUSD closed +$5.00"
-    assert body.split("\n") == [
-        "Short 0.02 lot · 2,650.10 → 2,647.55 · 45m · stop loss · Gold bot",
-        "Commission, swap and fees -$0.10 (already in the result)",
-        "",
-        "1 Main",
-        "Balance $105.00 (+5.00%)",
-        "Open trades -$2.00",
-        "Today +$5.00 · 1 trade, 1 won",
-        "",
-        "Total balance $155.00",  # the demo account is never added
-    ]
-    assert store.for_user(users.get(admin["id"]))[0]["body"] == "Total balance $155.00"  # the bell stays short
+    assert title == "🟢 XAUUSD closed +$5.00"
+    assert body.split("\n") == ["📋 Short 0.02 lot · 45m · Gold bot", "🛑 Stop loss", "💰 $105.00 (+5.00%) · Main"]
+    state["trades"] += [trade("1:2", 1, 3, now - 5), trade("1:3", 1, -4, now - 4, "EURUSD"), trade("1:4", 1, 2, now - 3)]
+    w.check()
+    time.sleep(0.2)
+    assert sent[1][2:] == (
+        "🟢 3 trades closed +$1.00 · EURUSD, XAUUSD",
+        "🟢 XAUUSD +$5.00\n🔴 EURUSD -$4.00\n💰 $105.00 (+0.96%) · Main\n📅 Today +$6.00 · 4 trades",  # by symbol, not by trade
+    )
+    assert store.for_user(users.get(admin["id"]))[0]["title"] == "3 trades closed +$1.00 · EURUSD, XAUUSD"  # the bell has no emoji
+    assert store.for_user(users.get(admin["id"]))[0]["body"] == "Total balance $155.00"
 
 
 def test_long_telegram_message_is_cut(monkeypatch):
@@ -145,6 +143,32 @@ def test_long_telegram_message_is_cut(monkeypatch):
     monkeypatch.setattr(notify, "telegram_call", lambda *a: calls.append(a[2]["text"]))
     notify.send_telegram("t", "1", "Title", "line\n" * 2000)
     assert len(calls[0]) <= 4096 and calls[0].endswith("… more in the Journal")
+
+
+def test_telegram_title_is_bold(monkeypatch):
+    from app import notify
+    calls = []
+    monkeypatch.setattr(notify, "telegram_call", lambda *a: calls.append(a[2]))
+    notify.send_telegram("t", "1", "🟢 Up", "Body")
+    assert calls[0]["entities"] == [{"type": "bold", "offset": 0, "length": 5}]  # the emoji counts as two
+
+
+def test_telegram_marks():
+    def title(kind, data):
+        return render({"id": 1, "ts": 0, "kind": kind, "login": None, "data": data}, {"id": "x", "admin": True, "accounts": None}, True)["title"]
+    assert title("closed", {"net": -1, "trades": [{"symbol": "US500"}]}).startswith("🔴 ")
+    assert title("risk", {"level": 1, "value": -80, "limit": 100}).startswith("⚠️ ")
+    assert title("risk", {"level": 2, "value": -100, "limit": 100}).startswith("🚨 ")
+    assert title("friday", {"report": {"removed": 1}}).startswith("🏁 ")
+    assert title("friday", {"report": {}, "pending": 1}).startswith("⚠️ ")
+    assert title("news", {"minutes": 15}).startswith("📰 ")
+
+
+def test_account_names():
+    from app.notify import _account_name
+    one, two, bare = {"login": 1, "name": "Main"}, {"login": 2, "name": "Main"}, {"login": 3, "name": ""}
+    assert _account_name(one, [one, bare]) == "Main" and _account_name(bare, [one, bare]) == "3"
+    assert _account_name(one, [one, two]) == "1 Main"  # the same name twice: the number tells them apart
 
 
 def test_tiny_change_has_no_percentage():

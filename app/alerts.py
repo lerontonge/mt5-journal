@@ -26,7 +26,6 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from app.auth import allowed
-from app.notify import costs, trade_item
 
 log = logging.getLogger("journal.alerts")
 
@@ -35,7 +34,6 @@ WARN_AT = 0.8  # share of a limit that gives the first warning
 REARM_BELOW = 0.5  # the drawdown alert can come again once it has recovered below this share of the limit
 NEWS_KEEP = 8 * 86400
 SETTLE = 60  # seconds after midnight before the day is reported, so its last deals have reached the history
-LIST_TRADES = 8  # closed trades listed per account in a daily report
 CREDIT = 3  # MetaTrader deal type: broker credit, which is not part of the balance
 CASH_TYPES = {2, 4, 5, 6, 12, 15, 16, 17}  # deposits, withdrawals, bonuses, dividends, interest...
 
@@ -250,15 +248,12 @@ class Alerts:
         end = balance - after
         return {"balance": round(end, 2), "start": round(end - during, 2), "cash": round(cash, 2)}
 
-    def summary(self, state: dict, user: dict, since: float, until: float, listed: int = 0) -> dict[str, dict]:
+    def summary(self, state: dict, user: dict, since: float, until: float) -> dict[str, dict]:
         """Per live account (that this user may see): closed trades in the period, open trades and balance.
 
-        Demo accounts are left out, because a report adds its accounts up. `listed` is how many closed trades to list
-        per account: the ones with the biggest results, if there are more.
-        """
+        Demo accounts are left out, because a report adds its accounts up."""
         out = {}
         offsets = self.offsets()
-        names = state.get("magic_names") or {}
         for account in state.get("accounts") or []:
             login = account.get("login")
             if login is None or account.get("demo") or not allowed(user, login):
@@ -276,13 +271,6 @@ class Alerts:
             worst = min(closed, key=lambda t: _num(t.get("net")), default=None)
             balance = _num(account.get("balance"))
             floating = _num(account.get("equity")) - balance if account.get("equity") is not None else sum(_num(t.get("floating")) for t in opened)
-            symbols: dict[str, dict] = {}
-            for trade in closed:
-                row = symbols.setdefault(trade.get("symbol") or "?", {"net": 0.0, "trades": 0, "wins": 0})
-                row["net"] = round(row["net"] + _num(trade.get("net")), 2)
-                row["trades"] += 1
-                row["wins"] += _num(trade.get("net")) > 0
-            biggest = sorted(closed, key=lambda t: -abs(_num(t.get("net"))))[:listed]
             out[str(login)] = {
                 "login": login,
                 "name": account.get("name") or "",
@@ -291,20 +279,12 @@ class Alerts:
                 "trades": len(closed),
                 "wins": sum(1 for t in closed if _num(t.get("net")) > 0),
                 "losses": sum(1 for t in closed if _num(t.get("net")) < 0),
-                "won": round(sum(max(0.0, _num(t.get("net"))) for t in closed), 2),
-                "lost": round(sum(min(0.0, _num(t.get("net"))) for t in closed), 2),
-                "costs": round(sum(costs(t) for t in closed), 2),
                 "bots": round(sum(_num(t.get("net")) for t in bots), 2),
                 "manual": round(sum(_num(t.get("net")) for t in manual), 2),
                 "bot_trades": len(bots),
                 "manual_trades": len(manual),
                 "best": {"symbol": best.get("symbol") or "?", "net": round(_num(best.get("net")), 2)} if best else None,
                 "worst": {"symbol": worst.get("symbol") or "?", "net": round(_num(worst.get("net")), 2)} if worst else None,
-                "symbols": symbols,
-                "list": [
-                    {**trade_item(t, names), "at": _num(t.get("close_time")) - offset}
-                    for t in sorted(biggest, key=lambda t: _num(t.get("close_time")))
-                ],
                 "open": len(opened),
                 "floating": round(floating, 2),
                 "live": live,
@@ -338,7 +318,7 @@ class Alerts:
                 mine["daily"] = day.strftime("%Y-%m-%d")
                 # Monday's report includes the weekend (Sunday evening's open).
                 since = day.timestamp() - (2 * 86400 if day.weekday() == 0 else 0)
-                accounts = self.summary(state, user, since, until, LIST_TRADES)
+                accounts = self.summary(state, user, since, until)
                 if any(a["trades"] or a["open"] or a.get("cash") for a in accounts.values()):
                     data = {"user": user["id"], "period": "day", "label": day.strftime("%a %b %d").replace(" 0", " "), "accounts": accounts}
                     ids.append(self.store.add("report", None, data, ts=now))
