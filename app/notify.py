@@ -352,7 +352,8 @@ def _trade_facts(trade: dict) -> list[str]:
 
 
 def _percent(part: float, whole: float) -> str:
-    return f" ({part / whole * 100:+.2f}%)" if whole > 0 and round(part, 2) else ""
+    share = round(part / whole * 100, 2) if whole > 0 else 0
+    return f" ({share:+.2f}%)" if share else ""  # too small to show: leave it out
 
 
 def _account_name(row: dict, login=None) -> str:

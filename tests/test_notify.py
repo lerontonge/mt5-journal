@@ -145,3 +145,9 @@ def test_long_telegram_message_is_cut(monkeypatch):
     monkeypatch.setattr(notify, "telegram_call", lambda *a: calls.append(a[2]["text"]))
     notify.send_telegram("t", "1", "Title", "line\n" * 2000)
     assert len(calls[0]) <= 4096 and calls[0].endswith("… more in the Journal")
+
+
+def test_tiny_change_has_no_percentage():
+    from app.notify import _percent
+    assert _percent(-0.02, 925.37) == "" and _percent(5, 0) == ""
+    assert _percent(5, 100) == " (+5.00%)"
