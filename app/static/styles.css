@@ -3742,7 +3742,7 @@ html[data-theme="slate"] tr.selected td { border-radius: 0; }
   html[data-theme="slate"] #book-switch .switch-btn { flex: none; min-height: 30px; padding: 4px 10px; }
   html[data-theme="slate"] header .head-icons { grid-column: 3; gap: 0; }
   html[data-theme="slate"] header .icon-link { width: 36px; }
-  html[data-theme="slate"] #account-switch { grid-column: 1 / -1; grid-row: 2; margin: 0 2px 0 -6px; }
+  html[data-theme="slate"] #account-switch { grid-column: 1 / -1; grid-row: 2; width: auto; margin: 0 2px 0 -6px; }
   html[data-theme="slate"] header .status { display: none; }
   html[data-theme="slate"] header .status.status-warn { display: block; grid-column: 1 / -1; grid-row: 3; margin: 0; }
 }
