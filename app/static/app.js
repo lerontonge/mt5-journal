@@ -310,6 +310,14 @@ function renderBookSwitch() {
 }
 let selectedKey = null;
 let dirty = false;
+let editSeq = 0; // goes up with every edit, so text typed while a save is under way still counts as unsaved
+let noteWrites = 0; // goes up as a save starts and ends: a refresh that overlaps one may hold the older note
+let noteSaving = 0; // saves under way
+function markDirty() {
+  dirty = true;
+  editSeq += 1;
+  $("save-state").textContent = "Unsaved";
+}
 let rating = null;
 let editorStamp = "";
 let tableStamp = "";
@@ -414,7 +422,7 @@ function filteredTrades() {
     if (filters.account !== "all" && `${trade.login}@${trade.server}` !== filters.account) return false;
     if (!tagMatches(trade) || !flagsMatch(trade)) return false;
     if (!query) return true;
-    const haystack = [trade.symbol, trade.comment, trade.note, trade.account, trade.magic, botName(trade.magic), ...(trade.tags || [])]
+    const haystack = [trade.symbol, trade.comment, trade.note, trade.account, trade.magic, botName(trade.magic), trade.setup, ...(trade.mistakes || []), ...(trade.tags || [])]
       .join(" ")
       .toLowerCase();
     return haystack.includes(query);
@@ -668,11 +676,14 @@ function renderAccountSwitch() {
 
 function pageName() {
   if (location.hash === "#portfolio" && me && !me.portfolio) return "overview";
+  if (TRADE_LINK.test(location.hash)) return "log";
   return ["#log", "#watchlist", "#portfolio", "#insights", "#news", "#settings"].includes(location.hash) ? location.hash.slice(1) : "overview";
 }
 
 function showPage(name) {
   const log = name === "log";
+  if (!log && dirty) saveNote();
+  if (name !== "overview" && dayDirty) saveDay();
   const settings = name === "settings";
   const insights = name === "insights";
   const watchlist = name === "watchlist";
@@ -739,10 +750,12 @@ function renderTable() {
   renderTagFilter();
   const scroller = $("table-scroll");
   const top = scroller.scrollTop;
-  const trades = filteredTrades();
+  const trades = shownTrades();
+  saveTradeView();
+  syncTradeTools(trades);
   $("count").textContent = `${trades.length} trade${trades.length === 1 ? "" : "s"}`;
   const showAccount = filters.account === "all";
-  const stamp = `${hiddenStamp()}|${filters.account}|${selectedKey}|${trades.map((trade) => `${trade.key}:${trade.net}:${trade.status}:${trade.note}:${trade.rating}:${(trade.tags || []).length}:${botName(trade.magic)}`).join("|")}`;
+  const stamp = `${hiddenStamp()}|${filters.account}|${selectedKey}|${trades.map((trade) => `${trade.key}:${trade.net}:${trade.status}:${trade.note}:${trade.rating}:${(trade.tags || []).length}:${trade.setup}:${(trade.mistakes || []).length}:${(trade.shots || []).length}:${botName(trade.magic)}`).join("|")}|${tradeSort.key}${tradeSort.dir}|${bulkMode}|${[...picked].join()}`;
   if (stamp === tableStamp && scroller.querySelector("tbody")) return;
   tableStamp = stamp;
   if (!trades.length) {
@@ -750,31 +763,35 @@ function renderTable() {
     return;
   }
   const rows = trades.map((trade) => {
-    const marked = trade.note || (trade.tags && trade.tags.length) || trade.rating ? `<span class="mark">●</span>` : "";
+    const marked = trade.note || (trade.tags && trade.tags.length) || trade.rating || trade.setup || (trade.mistakes || []).length || (trade.shots || []).length ? `<span class="mark">●</span>` : "";
     const exit = trade.status === "open" ? `<span class="pill open">open</span>` : esc(trade.exit || "closed");
     const label = `${trade.account} ${trade.symbol} ${trade.side} ${amount("trades", trade.net, trade.currency)}`;
-    return `<tr data-key="${esc(trade.key)}" class="${trade.key === selectedKey ? "selected" : ""}" tabindex="0" role="button" aria-label="${esc(label)}">
+    return `<tr data-key="${esc(trade.key)}" class="${(bulkMode ? picked.has(trade.key) : trade.key === selectedKey) ? "selected" : ""}" tabindex="0" role="button" ${bulkMode ? `aria-pressed="${picked.has(trade.key)}"` : ""} aria-label="${esc(label)}">
+      ${bulkMode ? `<td class="c-pick"><input type="checkbox" tabindex="-1" aria-hidden="true" ${picked.has(trade.key) ? "checked" : ""}></td>` : ""}
       <td class="c-when">${when(trade.close_time || trade.open_time)}</td>
       ${showAccount ? `<td class="c-acct">${esc(trade.account)}</td>` : ""}
       <td class="c-sym">${esc(trade.symbol)} ${marked}${botName(trade.magic) ? `<small class="bot-name">${esc(botName(trade.magic))}</small>` : ""}</td>
       <td class="c-side"><span class="pill ${trade.side === "short" ? "short" : ""}">${esc(trade.side)}</span></td>
       <td class="num c-vol">${trade.volume.toFixed(2)}</td>
+      <td class="num c-in">${price(trade.open_price)}</td>
+      <td class="num c-out">${price(trade.close_price)}</td>
+      <td class="num c-hold">${hold(trade)}</td>
       <td class="num c-net ${tone(trade.net)}">${amount("trades", trade.net, trade.currency)}</td>
       <td class="c-exit">${exit}</td>
       <td class="c-more">${[when(trade.close_time || trade.open_time), showAccount ? esc(trade.account) : "", `${trade.volume.toFixed(2)} lots`, esc(botName(trade.magic))].filter(Boolean).join(" · ")}</td>
     </tr>`;
   }).join("");
   scroller.innerHTML = `<table>
-    <thead><tr><th>When</th>${showAccount ? "<th>Account</th>" : ""}<th>Symbol</th><th>Side</th><th class="num">Vol</th><th class="num">Net</th><th>Exit</th></tr></thead>
+    <thead><tr>${bulkMode ? "<th></th>" : ""}${tradeColumns(showAccount)}</tr></thead>
     <tbody>${rows}</tbody>
   </table>`;
   scroller.scrollTop = top;
   scroller.querySelectorAll("tr[data-key]").forEach((row) => {
-    row.addEventListener("click", () => selectTrade(row.dataset.key));
+    row.addEventListener("click", () => pickTrade(row.dataset.key));
     row.addEventListener("keydown", (event) => {
       if (event.key !== "Enter" && event.key !== " ") return;
       event.preventDefault();
-      selectTrade(row.dataset.key);
+      pickTrade(row.dataset.key);
       const again = [...scroller.querySelectorAll("tr[data-key]")].find((item) => item.dataset.key === row.dataset.key);
       if (again) again.focus({ preventScroll: true });
     });
@@ -818,11 +835,12 @@ function renderEditor() {
   $("editor-form").hidden = !trade;
   $("review-next").hidden = !trade || !queueOpen;
   if (!trade) return;
+  renderShots(trade);
   if (dirty) {
     paintFacts(trade);
     return;
   }
-  const stamp = [hiddenStamp(), trade.key, trade.note, trade.rating, (trade.tags || []).join("|"), trade.net, trade.status, trade.close_price, trade.floating, trade.sl, trade.tp, trade.initial_sl, trade.initial_tp, trade.risk, trade.r, botName(trade.magic)].join("~");
+  const stamp = [hiddenStamp(), trade.key, trade.note, trade.rating, (trade.tags || []).join("|"), trade.net, trade.status, trade.close_price, trade.floating, trade.sl, trade.tp, trade.initial_sl, trade.initial_tp, trade.risk, trade.r, botName(trade.magic), trade.setup, (trade.mistakes || []).join("|"), choicesStamp()].join("~");
   if (stamp === editorStamp) return;
   editorStamp = stamp;
   rating = trade.rating || null;
@@ -832,9 +850,13 @@ function renderEditor() {
   paintFacts(trade);
   $("tags").value = (trade.tags || []).join(", ");
   $("note").value = trade.note || "";
+  setupPick = trade.setup || "";
+  mistakePick = [...(trade.mistakes || [])];
+  if (historyKey !== trade.key) closeHistory();
   $("save-state").textContent = "";
   renderStars();
   renderTagSuggest();
+  renderChoices();
 }
 
 function renderStars() {
@@ -843,17 +865,20 @@ function renderStars() {
   }).join("");
   $("stars").querySelectorAll("button").forEach((button) => {
     button.addEventListener("click", () => {
-      const value = Number(button.dataset.star);
-      rating = rating === value ? null : value;
-      dirty = true;
-      $("save-state").textContent = "Unsaved";
-      renderStars();
+      rateTrade(Number(button.dataset.star));
     });
   });
 }
 
+function rateTrade(value) {
+  rating = rating === value ? null : value;
+  markDirty();
+  renderStars();
+}
+
 async function selectTrade(key) {
   if (dirty) await saveNote();
+  if (dirty) return; // not saved: stay on that trade, so nothing typed is lost
   selectedKey = key;
   dirty = false;
   renderTable();
@@ -863,29 +888,38 @@ async function selectTrade(key) {
 
 async function saveNote() {
   const trade = selectedTrade();
-  if (!trade) return;
+  if (!trade) { dirty = false; return; }
+  const seq = editSeq;
   const sentTags = $("tags").value;
   const body = {
     note: $("note").value,
     tags: sentTags.split(",").map((tag) => tag.trim()).filter(Boolean),
     rating,
+    setup: setupPick,
+    mistakes: mistakePick,
   };
   $("save-state").textContent = "Saving…";
-  const response = await fetch(`/api/notes/${trade.login}/${trade.position_id}`, {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
-  if (!response.ok) {
-    $("save-state").textContent = "Save failed";
-    return;
-  }
   let saved = body;
-  try { saved = await response.json(); } catch (error) {}
-  trade.note = saved.note;
-  trade.tags = saved.tags || []; // as the server keeps them: lower case, no repeats
-  trade.rating = saved.rating;
-  if (trade.key === selectedKey && $("tags").value === sentTags) $("tags").value = trade.tags.join(", ");
+  noteWrites += 1;
+  noteSaving += 1;
+  try {
+    const response = await fetch(`/api/notes/${trade.login}/${trade.position_id}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      keepalive: document.visibilityState === "hidden", // the page may be closing: let it finish anyway
+    });
+    if (!response.ok) throw new Error("Save failed");
+    try { saved = await response.json(); } catch (error) {}
+  } catch (error) {
+    if (trade.key === selectedKey) $("save-state").textContent = "Save failed. Your text is still here.";
+    else say(`The note on ${trade.symbol} could not be saved`, true);
+    return;
+  } finally { noteSaving -= 1; noteWrites += 1; }
+  takeWriteUp(trade.key, saved); // as the server keeps it: tags in lower case, no repeats
+  if (trade.key !== selectedKey) { renderTable(); renderReviewQueue(); return; }
+  if (editSeq !== seq) { $("save-state").textContent = "Unsaved"; return; } // more was typed meanwhile
+  if ($("tags").value === sentTags) $("tags").value = (saved.tags || []).join(", ");
   dirty = false;
   $("save-state").textContent = "Saved";
   pop($("save-state"));
@@ -893,6 +927,7 @@ async function saveNote() {
   renderTable();
   renderTagSuggest();
   renderReviewQueue();
+  if (historyKey === trade.key) openHistory();
 }
 
 function isoDate(date) {
@@ -1707,7 +1742,8 @@ function renderDashboard() {
     ? days.slice(0, nowDate.getDate()) : days;
   const allClosed = accountTrades().filter((trade) => trade.status === "closed");
   const balanceNow = scopedAccounts().reduce((sum, account) => sum + Number(account.balance || 0), 0);
-  const stamp = `${view.year}-${view.month}|${filters.account}|${botsOnly}|${filters.day}|${curveMode}|${hiddenStamp()}|${mrView}|${mrUnit}|${showXcd}|${dayKey(Date.now() / 1000)}|${balanceNow.toFixed(2)}|${allClosed.length}:${allClosed.reduce((sum, trade) => sum + trade.net, 0).toFixed(2)}|${days.map((day) => `${day.net.toFixed(2)}:${day.count}`).join(",")}`;
+  const stamp = `${view.year}-${view.month}|${filters.account}|${botsOnly}|${filters.day}|${curveMode}|${hiddenStamp()}|${mrView}|${mrUnit}|${showXcd}|${dayKey(Date.now() / 1000)}|${balanceNow.toFixed(2)}|${allClosed.length}:${allClosed.reduce((sum, trade) => sum + trade.net, 0).toFixed(2)}|${days.map((day) => `${day.net.toFixed(2)}:${day.count}`).join(",")}|${Object.keys(dayNotes).sort().join()}`;
+  renderDayCard();
   if (stamp === dashStamp) return;
   dashStamp = stamp;
   const monthNet = days.reduce((sum, day) => sum + day.net, 0);
@@ -1770,13 +1806,14 @@ function calendarHtml(days, returns = new Map()) {
       const value = metric(day);
       const alpha = traded ? (0.2 + 0.46 * (Math.abs(value) / maxAbs)).toFixed(2) : "0";
       const flat = pct ? Math.abs(value) < 0.005 : Math.abs(value) < 0.005;
-      const classes = ["day", traded && !flat ? tone(value) : "", saturdayOff(day) ? "off" : "", day.key === today ? "today" : "", day.key === filters.day ? "selected" : ""].filter(Boolean).join(" ");
+      const classes = ["day", traded && !flat ? tone(value) : "", saturdayOff(day) ? "off" : "", day.key === today ? "today" : "", day.key === filters.day ? "selected" : "", dayNotes[day.key] ? "noted" : ""].filter(Boolean).join(" ");
       const shown = pct ? mrPct(value) : amount("calendar", day.net);
       const profit = traded
         ? `<span class="p ${flat ? "" : tone(value)}"><span class="full">${esc(dayLong(shown, value, pct))}</span><span class="short">${esc(dayShort(value, pct))}</span></span>`
         : "";
+      const noted = dayNotes[day.key] ? ", has a day note" : "";
       const spoken = traded ? `${day.key} ${pct ? shown : isHidden("calendar") ? "amount hidden" : money(day.net)}` : saturdayOff(day) ? `${day.key} no trading` : day.key;
-      html += `<button type="button" class="${classes}" data-day="${day.key}" title="${esc(traded ? shown : "")}" style="--a:${alpha}" aria-label="${esc(spoken)}" ${traded ? "" : "disabled"}><span class="d">${day.day}</span>${profit}</button>`;
+      html += `<button type="button" class="${classes}" data-day="${day.key}" title="${esc(traded ? shown : "Write about this day")}" style="--a:${alpha}" aria-label="${esc(spoken + noted)}" ${traded ? "" : "data-empty"}><span class="d">${day.day}</span>${profit}</button>`;
     }
     const inWeek = week.filter(Boolean).map((day) => returns.get(day.key)).filter(Boolean);
     const total = mrTotal(inWeek);
@@ -2035,6 +2072,7 @@ function symbolBars(days) {
 
 function renderDayChip() {
   const button = $("clear-day");
+  $("day-note-open").hidden = !filters.day;
   if (!filters.day) {
     button.hidden = true;
     return;
@@ -2753,13 +2791,21 @@ function renderServerLive() {
   $("server-live-text").innerHTML = text.includes("<span") ? text : esc(text);
 }
 
+let stateTag = "";
 async function refresh() {
   try {
     const began = performance.now();
-    const response = await fetch("/api/state");
+    const writes = noteWrites;
+    const response = await fetch("/api/state", { cache: "no-store", headers: stateTag ? { "If-None-Match": stateTag } : {} });
     if (response.status === 401) return signedOut();
-    if (!response.ok) throw new Error(String(response.status));
-    everything = await response.json();
+    if (response.status === 304) everything.as_of = Date.now() / 1000; // nothing changed since the last answer
+    else {
+      if (!response.ok) throw new Error(String(response.status));
+      const fresh = await response.json();
+      if (writes !== noteWrites || noteSaving) return; // a note was being saved: this answer may hold the older one
+      everything = fresh;
+      stateTag = response.headers.get("ETag") || "";
+    }
     if (book === "demo" && !hasDemo()) { book = "live"; saveBook(); filters.account = bookAccount.live; }
     state = bookState(book);
     server.ms = Math.round(performance.now() - began);
@@ -2772,6 +2818,7 @@ async function refresh() {
       if (book === "live") localStorage.setItem("journal-account", "all");
     }
     noticeClosedTrades();
+    openTradeLink();
     renderBookSwitch();
     renderStatus();
     renderAccountSwitch();
@@ -2779,6 +2826,7 @@ async function refresh() {
     renderMetrics();
     renderTerminals();
     renderBotNames();
+    renderChoiceLists();
     renderSessionClocks();
     renderInsights();
     renderTable();
@@ -4509,6 +4557,7 @@ function bind() {
   $("calendar").addEventListener("click", (event) => {
     const button = event.target.closest("button[data-day]");
     if (!button || button.disabled) return;
+    if ("empty" in button.dataset) { goDay(button.dataset.day); return; }
     filters.day = button.dataset.day;
     renderDashboard();
     renderTable();
@@ -4533,12 +4582,13 @@ function bind() {
   for (const id of ["insights-from", "insights-to"]) $(id).addEventListener("change", () => setInsightPeriod("custom"));
   bindWatchlist();
   bindPortfolio();
-  window.addEventListener("hashchange", () => showPage(pageName()));
+  window.addEventListener("hashchange", () => { takeTradeLink(); showPage(pageName()); openTradeLink(); });
+  takeTradeLink();
   // A fresh open of the app always starts on Overview, even if the browser restored
   // an old #settings link. Reloading the same tab keeps the page you were on.
   let opened = false;
   try { opened = sessionStorage.getItem("journal-opened") === "1"; sessionStorage.setItem("journal-opened", "1"); } catch (error) {}
-  if (!opened && location.hash && location.hash !== "#overview") {
+  if (!opened && !linkedTrade && location.hash && location.hash !== "#overview") {
     history.replaceState(null, "", location.pathname + location.search);
   }
   showPage(pageName());
@@ -4560,13 +4610,13 @@ function bind() {
     applyAccount(button.dataset.account);
   });
   $("search").addEventListener("input", (event) => { filters.q = event.target.value; renderTable(); renderReview(); });
-  $("note").addEventListener("input", () => { dirty = true; $("save-state").textContent = "Unsaved"; });
-  $("tags").addEventListener("input", () => { dirty = true; $("save-state").textContent = "Unsaved"; });
+  $("note").addEventListener("input", markDirty);
+  $("tags").addEventListener("input", markDirty);
   $("editor-form").addEventListener("submit", (event) => { event.preventDefault(); saveNote(); });
   document.addEventListener("keydown", (event) => {
     const typing = ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName);
-    if (typing || !state.trades.length) return;
-    const trades = filteredTrades();
+    if (typing || pageName() !== "log" || bulkMode || event.ctrlKey || event.metaKey || event.altKey || !state.trades.length) return;
+    const trades = shownTrades();
     const index = trades.findIndex((trade) => trade.key === selectedKey);
     if (event.key === "j" || event.key === "ArrowDown") {
       const next = trades[Math.min(trades.length - 1, index + 1)] || trades[0];
@@ -4614,6 +4664,7 @@ async function api(method, url, body) {
 }
 
 function signedOut() {
+  leaving = true;
   document.documentElement.dataset.auth = "locked";
   location.reload();
 }
@@ -4630,6 +4681,8 @@ function forgetUserSettings() {
 }
 
 async function endSession(forget) {
+  await Promise.race([saveEverything(), new Promise((resolve) => setTimeout(resolve, 3000))]); // locking never waits long
+  leaving = true;
   try { await api("POST", "/api/auth/logout"); } catch (error) {}
   if (forget) forgetUserSettings();
   try { sessionStorage.removeItem("journal-opened"); } catch (error) {}
@@ -5682,7 +5735,7 @@ function renderTagFilter() {
   const select = $("tag-filter");
   if (!select || !state) return;
   const tags = tagCounts();
-  if (filters.tag && filters.tag !== UNTAGGED && !tags.some(([tag]) => tag === filters.tag)) filters.tag = "";
+  if (everything.as_of && filters.tag && filters.tag !== UNTAGGED && !tags.some(([tag]) => tag === filters.tag)) filters.tag = "";
   const stamp = `${tags.map(([tag, n]) => `${tag}:${n}`).join("|")}|${filters.tag}`;
   if (stamp === tagFilterStamp) return;
   tagFilterStamp = stamp;
@@ -5704,7 +5757,22 @@ function renderTagSuggest() {
   box.innerHTML = list.map((tag) => `<button type="button" class="chip" data-add-tag="${esc(tag)}"><span aria-hidden="true">+</span> ${esc(tag)}</button>`).join("");
 }
 
+// P/L per setup or per mistake: `names` gives the ones a trade has, `without` labels the trades with none.
+function writeUpInsight(box, closed, names, without, empty) {
+  const groups = new Map();
+  const none = [];
+  for (const trade of closed) {
+    const list = names(trade);
+    if (!list.length) none.push(trade);
+    for (const name of list) groups.set(name, [...(groups.get(name) || []), trade]);
+  }
+  const rows = [...groups.entries()].map(([name, list]) => insGroup(name, list)).sort((a, b) => b.net - a.net);
+  if (rows.length && none.length) rows.push(insGroup(without, none));
+  $(box).innerHTML = rows.length ? insightBars(rows) : `<p class="sub">${empty}</p>`;
+}
 function renderTagInsights(closed) {
+  writeUpInsight("setup-insight", closed, (trade) => (trade.setup ? [trade.setup] : []), "No setup", `${insNone("trades with a setup")} Pick one in a trade’s panel on the Trades page.`);
+  writeUpInsight("mistake-insight", closed, (trade) => trade.mistakes || [], "No mistakes marked", `${insNone("trades with a mistake")} Mark them in a trade’s panel on the Trades page.`);
   const groups = new Map();
   const untagged = [];
   for (const trade of closed) {
@@ -5872,9 +5940,589 @@ async function nextInQueue() {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Writing trades up: saving that never loses text, setups and mistakes, templates, earlier versions, screenshots,
+// changing many trades at once, sorting, links to a trade, and a note for each day.
+// ---------------------------------------------------------------------------------------------
+let leaving = false; // signing out or reloading on purpose: don't ask "leave this page?"
+
+function say(text, bad) {
+  const box = document.createElement("div");
+  box.className = "toast";
+  if (bad) box.dataset.tone = "loss";
+  box.textContent = text;
+  $("toasts").appendChild(box);
+  setTimeout(() => { box.classList.add("out"); setTimeout(() => box.remove(), 300); }, 3500);
+}
+
+// What the server saved for a trade, put into the copy on this page (a refresh may have replaced it meanwhile).
+function takeWriteUp(key, saved) {
+  const trade = everything.trades.find((item) => item.key === key);
+  if (!trade) return;
+  trade.note = saved.note;
+  trade.tags = saved.tags || [];
+  trade.rating = saved.rating;
+  trade.setup = saved.setup || "";
+  trade.mistakes = saved.mistakes || [];
+}
+
+async function saveEverything() {
+  if (dirty) await saveNote();
+  if (dayDirty) await saveDay();
+}
+
+// The page asks for news every 3 seconds. Out of sight it stops, or slows down when this device shows notifications.
+function poll() {
+  if (document.hidden && (!deviceNotifyOn() || Date.now() - (server.lastOk || 0) < 15000)) return;
+  refresh();
+}
+
+// ---- the list: columns, order, and remembering how it was left (on this device, for this person) ----
+const TRADE_SORTS = {
+  when: ["When", (trade) => trade.close_time || trade.open_time || 0, -1],
+  account: ["Account", (trade) => String(trade.account || "").toLowerCase(), 1],
+  symbol: ["Symbol", (trade) => trade.symbol.toLowerCase(), 1],
+  side: ["Side", (trade) => trade.side, 1],
+  volume: ["Vol", (trade) => trade.volume, -1, "num"],
+  entry: ["Entry", (trade) => trade.open_price, -1, "num"],
+  exit: ["Exit", (trade) => trade.close_price, -1, "num"],
+  hold: ["Hold", (trade) => (trade.close_time || Date.now() / 1000) - trade.open_time, -1, "num"],
+  net: ["Net", (trade) => trade.net, -1, "num"],
+  reason: ["Closed by", (trade) => (trade.status === "open" ? "" : trade.exit || "closed"), 1],
+};
+const FIRST_SORT = { key: "when", dir: -1 };
+let tradeSort = { ...FIRST_SORT };
+let tradeViewSaved = "";
+
+function shownTrades() {
+  const trades = filteredTrades();
+  if (tradeSort.key === "when" && tradeSort.dir === -1) return trades; // as the server sends them: open first, then newest
+  const value = TRADE_SORTS[tradeSort.key][1];
+  return trades.map((trade) => [value(trade), trade])
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0) * tradeSort.dir).map(([, trade]) => trade);
+}
+function tradeColumns(showAccount) {
+  return Object.entries(TRADE_SORTS).filter(([key]) => key !== "account" || showAccount).map(([key, [label, , , cls]]) => {
+    const on = tradeSort.key === key;
+    return `<th class="${cls || ""} c-h-${key}" aria-sort="${on ? (tradeSort.dir < 0 ? "descending" : "ascending") : "none"}"><button type="button" class="sort-btn" data-sort="${key}">${label}<i aria-hidden="true">${on ? (tradeSort.dir < 0 ? "↓" : "↑") : ""}</i></button></th>`;
+  }).join("");
+}
+function sortTrades(key, dir) {
+  tradeSort = { key, dir: dir || (tradeSort.key === key ? -tradeSort.dir : TRADE_SORTS[key][2]) };
+  renderTable();
+}
+function tradeFiltersOn() {
+  return Boolean(filters.q || filters.tag || filters.flags.size || filters.status !== "all" || filters.day);
+}
+function syncTradeTools(trades) {
+  $("clear-filters").hidden = !tradeFiltersOn();
+  $("sort-by").value = `${tradeSort.key}:${tradeSort.dir}`;
+  const chosen = trades.filter((trade) => picked.has(trade.key)).length;
+  $("bulk-bar").hidden = !bulkMode;
+  $("bulk-toggle").setAttribute("aria-pressed", String(bulkMode));
+  $("bulk-count").textContent = `${chosen} selected`;
+  $("bulk-all").textContent = chosen && chosen === trades.length ? "Select none" : `Select all ${trades.length}`;
+  $("bulk-apply").disabled = !chosen || bulkBusy;
+}
+function tradeViewKey() { return `trades-view:${me ? me.id : ""}`; }
+function saveTradeView() {
+  if (!everything.as_of) return; // nothing loaded yet: the saved tag can't be checked, so leave it be
+  const view = JSON.stringify({ range: filters.range, status: filters.status, q: filters.q, tag: filters.tag, flags: [...filters.flags], sort: tradeSort });
+  if (view === tradeViewSaved) return;
+  tradeViewSaved = view;
+  try { localStorage.setItem(tradeViewKey(), view); } catch (error) {}
+}
+function loadTradeView() {
+  let view = null;
+  try { view = JSON.parse(localStorage.getItem(tradeViewKey())); } catch (error) {}
+  if (!view || typeof view !== "object") return;
+  const has = (id, value) => [...$(id).options].some((option) => option.value === value);
+  if (has("range", view.range)) filters.range = view.range;
+  if (has("status-filter", view.status)) filters.status = view.status;
+  filters.q = typeof view.q === "string" ? view.q : "";
+  filters.tag = typeof view.tag === "string" ? view.tag : "";
+  setFlags((Array.isArray(view.flags) ? view.flags : []).filter((flag) => Object.hasOwn(FLAGS, flag)));
+  if (view.sort && Object.hasOwn(TRADE_SORTS, view.sort.key)) tradeSort = { key: view.sort.key, dir: view.sort.dir === 1 ? 1 : -1 };
+  $("range").value = filters.range;
+  $("status-filter").value = filters.status;
+  $("search").value = filters.q;
+}
+
+// ---- a link to one trade: #log/<account>:<ticket> ----
+const TRADE_LINK = /^#log\/(\d+:\d+)$/;
+let linkedTrade = "";
+function takeTradeLink() {
+  const match = TRADE_LINK.exec(location.hash);
+  if (!match) return;
+  linkedTrade = match[1];
+  history.replaceState(null, "", "#log"); // a reload later shouldn't jump back to it
+}
+function openTradeLink() {
+  if (!linkedTrade || !everything.as_of) return;
+  const trade = everything.trades.find((item) => item.key === linkedTrade);
+  linkedTrade = "";
+  if (trade) goTrade(trade);
+  else say("That trade isn’t in the accounts you can see", true);
+}
+async function copyTradeLink() {
+  const trade = selectedTrade();
+  if (!trade) return;
+  const link = `${location.origin}/#log/${trade.key}`;
+  try {
+    await navigator.clipboard.writeText(link);
+    say("Link copied");
+  } catch (error) { window.prompt("Copy this link", link); } // no clipboard outside HTTPS
+}
+
+// ---- setups and mistakes: short lists kept in Settings, picked per trade ----
+let setupPick = "";
+let mistakePick = [];
+let choicesSeen = null;
+function choices() { return everything.choices || { setup: [], mistake: [] }; }
+function choicesStamp() { return JSON.stringify(choices()); }
+function withSaved(list, saved) { return [...list, ...saved.filter((name) => name && !list.includes(name))]; } // taken off the list, but still on this trade
+function setupOptions(current, none) {
+  return `<option value="">${none}</option>${withSaved(choices().setup, [current]).map((name) => `<option value="${esc(name)}">${esc(name)}</option>`).join("")}`;
+}
+function renderChoices() {
+  setHtml($("setup"), setupOptions(setupPick, choices().setup.length ? "No setup" : "Add setups in Settings"));
+  $("setup").value = setupPick;
+  const names = withSaved(choices().mistake, mistakePick);
+  $("mistakes-field").hidden = !names.length;
+  setHtml($("mistakes"), names.map((name) => `<button type="button" class="chip filter ${mistakePick.includes(name) ? "on" : ""}" data-mistake="${esc(name)}" aria-pressed="${mistakePick.includes(name)}">${esc(name)}</button>`).join(""));
+}
+function renderChoiceLists() {
+  const stamp = choicesStamp();
+  if (stamp === choicesSeen) return;
+  choicesSeen = stamp;
+  const edit = Boolean(me && me.admin);
+  for (const kind of ["setup", "mistake"]) {
+    $(`${kind}-list`).innerHTML = choices()[kind].map((name) => (edit
+      ? `<button type="button" class="chip" data-drop-choice="${kind}" data-name="${esc(name)}" aria-label="Remove ${esc(name)}">${esc(name)} <span aria-hidden="true">×</span></button>`
+      : `<span class="chip">${esc(name)}</span>`)).join("") || `<p class="sub">None yet.</p>`;
+    $(`${kind}-add`).hidden = !edit;
+  }
+  $("bulk-setup").innerHTML = setupOptions("", "Setup");
+  $("bulk-mistake").innerHTML = `<option value="">Mistake</option>${choices().mistake.map((name) => `<option value="${esc(name)}">${esc(name)}</option>`).join("")}`;
+}
+async function changeChoice(url, kind, name) {
+  const msg = $("writing-msg");
+  try {
+    const saved = await api("POST", url, { kind, name });
+    noteWrites += 1;
+    everything.choices = saved.choices;
+    state.choices = saved.choices;
+    msg.textContent = "";
+    renderChoiceLists();
+    renderEditor();
+    return true;
+  } catch (error) {
+    if (error.status === 401) { signedOut(); return false; }
+    msg.textContent = error.message;
+    return false;
+  }
+}
+
+// ---- templates: questions to answer, put into the note ----
+const TEMPLATES = {
+  full: ["Full review", "Why I entered:\n\nHow I managed it:\n\nWhat went well:\n\nWhat I would change:\n\nLesson:\n"],
+  loss: ["Losing trade", "Did it follow the plan?\n\nWhat went wrong:\n\nWas the size right?\n\nWhat I will do next time:\n"],
+  bot: ["Bot trade", "Market conditions:\n\nDid the bot do what it should?\n\nAnything to change in its settings:\n"],
+};
+function myTemplate() { try { return localStorage.getItem("journal-note-template") || ""; } catch (error) { return ""; } }
+function renderTemplates() {
+  const own = myTemplate().trim() ? [["own", "My template"]] : [];
+  $("templates").innerHTML = [...own, ...Object.entries(TEMPLATES).map(([key, [label]]) => [key, label])]
+    .map(([key, label]) => `<button type="button" class="chip" data-template="${key}"><span aria-hidden="true">+</span> ${label}</button>`).join("");
+}
+function insertTemplate(key) {
+  const text = key === "own" ? myTemplate() : TEMPLATES[key][1];
+  const box = $("note");
+  const start = box.value.trim() ? `${box.value.replace(/\s+$/, "")}\n\n` : "";
+  box.value = start + text;
+  markDirty();
+  box.focus();
+  const line = text.indexOf("\n");
+  const at = start.length + (line < 0 ? text.length : line + 1);
+  box.setSelectionRange(at, at);
+}
+
+// ---- earlier versions of a write-up ----
+let historyKey = "";
+let versions = [];
+function closeHistory() {
+  historyKey = "";
+  $("note-history").hidden = true;
+  $("history-btn").setAttribute("aria-expanded", "false");
+}
+async function openHistory() {
+  const trade = selectedTrade();
+  if (!trade) return;
+  historyKey = trade.key;
+  const box = $("note-history");
+  try {
+    const found = await api("GET", `/api/notes/${trade.login}/${trade.position_id}/history`);
+    if (historyKey !== trade.key || selectedKey !== trade.key) return;
+    versions = found.versions;
+  } catch (error) {
+    if (error.status === 401) return signedOut();
+    closeHistory();
+    $("save-state").textContent = "Could not load earlier versions";
+    return;
+  }
+  box.hidden = false;
+  $("history-btn").setAttribute("aria-expanded", "true");
+  box.innerHTML = versions.map((version, index) => {
+    const extras = [version.rating ? `${version.rating} star${version.rating === 1 ? "" : "s"}` : "", version.setup, ...version.mistakes, ...version.tags].filter(Boolean).join(" · ");
+    return `<div class="version"><small>Until ${esc(new Date(version.replaced_at).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }))}</small>
+      <p>${esc(version.note) || "<i>No note</i>"}</p>${extras ? `<small>${esc(extras)}</small>` : ""}
+      <button type="button" class="ghost small" data-restore="${index}">Bring back</button></div>`;
+  }).join("") || `<p class="sub">No earlier versions of this trade’s notes.</p>`;
+}
+async function restoreVersion(index) {
+  const version = versions[index];
+  if (!version || historyKey !== selectedKey) return;
+  if (dirty) await saveNote(); // what is there now becomes a version too
+  if (dirty) return;
+  $("note").value = version.note;
+  $("tags").value = version.tags.join(", ");
+  rating = version.rating;
+  setupPick = version.setup;
+  mistakePick = [...version.mistakes];
+  markDirty();
+  renderStars();
+  renderChoices();
+  await saveNote();
+}
+
+// ---- screenshots ----
+let shotOpen = "";
+function renderShots(trade) {
+  setHtml($("shots"), (trade.shots || []).map((name, index) =>
+    `<button type="button" class="shot" data-shot="${esc(name)}" aria-label="Open screenshot ${index + 1}"><img src="/api/shots/${esc(name)}" alt="" loading="lazy"></button>`).join("") || `<p class="sub">Paste or drop a chart image here.</p>`);
+}
+function takeShots(key, shots) {
+  noteWrites += 1;
+  const trade = everything.trades.find((item) => item.key === key);
+  if (trade) trade.shots = shots;
+  renderTable();
+  renderEditor();
+}
+async function addShots(files) {
+  const trade = selectedTrade();
+  const images = [...files].filter((file) => file.type.startsWith("image/"));
+  const msg = $("shot-msg");
+  if (!trade) return;
+  if (!images.length) { msg.textContent = "Use a PNG, JPEG or WebP image"; return; }
+  for (const [index, file] of images.entries()) {
+    msg.textContent = images.length > 1 ? `Adding ${index + 1} of ${images.length}…` : "Adding…";
+    try {
+      const response = await fetch(`/api/shots/${trade.login}/${trade.position_id}`, { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: file });
+      if (response.status === 401) return signedOut();
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(typeof data.detail === "string" ? data.detail : "The screenshot could not be saved");
+      takeShots(trade.key, data.shots);
+    } catch (error) {
+      msg.textContent = error.message;
+      return;
+    }
+  }
+  msg.textContent = "";
+}
+function openShot(name) {
+  shotOpen = name;
+  $("shot-full").src = `/api/shots/${name}`;
+  $("shot-delete").textContent = "Delete";
+  delete $("shot-delete").dataset.sure;
+  $("shot-dialog").showModal();
+}
+async function deleteShot() {
+  const button = $("shot-delete");
+  if (!button.dataset.sure) { button.dataset.sure = "1"; button.textContent = "Delete for good?"; return; }
+  const trade = everything.trades.find((item) => (item.shots || []).includes(shotOpen));
+  try {
+    const saved = await api("DELETE", `/api/shots/${shotOpen}`);
+    $("shot-dialog").close();
+    if (trade) takeShots(trade.key, saved.shots);
+  } catch (error) {
+    if (error.status === 401) return signedOut();
+    button.textContent = "Could not delete";
+  }
+}
+
+// ---- many trades at once ----
+let bulkMode = false;
+let bulkBusy = false;
+const picked = new Set();
+function pickTrade(key) {
+  if (!bulkMode) return selectTrade(key);
+  if (!picked.delete(key)) picked.add(key);
+  renderTable();
+}
+function setBulk(on) {
+  bulkMode = on;
+  picked.clear();
+  $("bulk-msg").textContent = "";
+  renderTable();
+}
+async function applyBulk() {
+  const keys = shownTrades().map((trade) => trade.key).filter((key) => picked.has(key));
+  const msg = $("bulk-msg");
+  const body = {
+    keys,
+    tags: $("bulk-tags").value.split(",").map((tag) => tag.trim()).filter(Boolean),
+    rating: Number($("bulk-rating").value) || null,
+    setup: $("bulk-setup").value || null,
+    mistakes: [$("bulk-mistake").value].filter(Boolean),
+  };
+  if (!keys.length || bulkBusy) return;
+  if (!body.tags.length && !body.rating && !body.setup && !body.mistakes.length) { msg.textContent = "Choose a tag, rating, setup or mistake first"; return; }
+  bulkBusy = true;
+  $("bulk-apply").disabled = true;
+  msg.textContent = "Saving…";
+  noteWrites += 1;
+  noteSaving += 1;
+  try {
+    if (dirty) await saveNote();
+    if (dirty) throw new Error("The open trade’s note could not be saved, so nothing was changed");
+    const { saved } = await api("POST", "/api/notes/bulk", body);
+    for (const [key, content] of Object.entries(saved)) takeWriteUp(key, content);
+    picked.clear();
+    ["bulk-tags", "bulk-rating", "bulk-setup", "bulk-mistake"].forEach((id) => { $(id).value = ""; });
+    msg.textContent = `Updated ${keys.length} trade${keys.length === 1 ? "" : "s"}`;
+  } catch (error) {
+    if (error.status === 401) return signedOut();
+    msg.textContent = error.message;
+  } finally {
+    bulkBusy = false;
+    noteSaving -= 1;
+    noteWrites += 1;
+    tagFilterStamp = "";
+    renderTable();
+    renderEditor();
+    renderReviewQueue();
+  }
+}
+
+// ---- a note for each day: a plan before, a review after (each user has their own) ----
+let dayNotes = {};
+let dayOpen = "";
+let dayDirty = false;
+let daySeq = 0;
+let dayStampShown = "";
+async function loadDays() {
+  try {
+    const seq = daySeq;
+    const found = await api("GET", "/api/days");
+    if (seq !== daySeq || dayDirty) return; // changed here meanwhile
+    dayNotes = found.days;
+    renderDashboard();
+  } catch (error) { if (error.status === 401) signedOut(); }
+}
+function renderDayCard() {
+  if (!dayOpen) dayOpen = dayKey(Date.now() / 1000);
+  const today = dayKey(Date.now() / 1000);
+  const closed = accountTrades().filter((trade) => trade.status === "closed" && dayKey(trade.close_time) === dayOpen);
+  const net = closed.reduce((sum, trade) => sum + trade.net, 0);
+  $("day-today").hidden = dayOpen === today;
+  setHtml($("day-result"), closed.length
+    ? `<button type="button" class="linkish" data-day-trades>${closed.length} closed trade${closed.length === 1 ? "" : "s"}</button> <b class="${tone(net)}">${esc(amount("pnl", net))}</b>`
+    : dayOpen > today ? "Still to come" : "No closed trades");
+  const note = dayNotes[dayOpen] || { plan: "", review: "", updated_at: "" };
+  const stamp = `${dayOpen}|${note.updated_at}`;
+  if (dayDirty || stamp === dayStampShown) return;
+  dayStampShown = stamp;
+  $("day-date").value = dayOpen;
+  $("day-plan").value = note.plan;
+  $("day-review").value = note.review;
+}
+async function saveDay() {
+  if (!dayDirty) return;
+  const day = dayOpen, seq = daySeq, status = $("day-state");
+  status.textContent = "Saving…";
+  try {
+    const response = await fetch(`/api/days/${day}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ plan: $("day-plan").value, review: $("day-review").value }),
+      keepalive: document.visibilityState === "hidden",
+    });
+    if (!response.ok) throw new Error("Save failed");
+    const saved = await response.json();
+    if (saved.plan || saved.review) dayNotes[day] = saved;
+    else delete dayNotes[day];
+  } catch (error) {
+    status.textContent = "Save failed. Your text is still here.";
+    return;
+  }
+  if (seq !== daySeq) { status.textContent = "Unsaved"; return; }
+  dayDirty = false;
+  dayStampShown = `${dayOpen}|${(dayNotes[dayOpen] || { updated_at: "" }).updated_at}`;
+  status.textContent = "Saved";
+  renderDashboard();
+}
+async function openDay(day) {
+  if (dayDirty) await saveDay();
+  if (dayDirty || !/^\d{4}-\d{2}-\d{2}$/.test(day)) { $("day-date").value = dayOpen; return false; }
+  dayOpen = day;
+  $("day-state").textContent = "";
+  renderDayCard();
+  return true;
+}
+async function goDay(day) {
+  if (await openDay(day)) goTo("overview", "#day-card");
+}
+function shiftDay(by) {
+  const [year, month, day] = dayOpen.split("-").map(Number);
+  openDay(isoDate(new Date(year, month - 1, day + by)));
+}
+
+function bindJournaling() {
+  document.addEventListener("visibilitychange", () => { if (document.hidden) saveEverything(); else refresh(); });
+  window.addEventListener("beforeunload", (event) => {
+    if (leaving || (!dirty && !dayDirty)) return;
+    saveEverything();
+    event.preventDefault();
+  });
+
+  // the list
+  $("table-scroll").addEventListener("click", (event) => {
+    const button = event.target.closest("[data-sort]");
+    if (!button) return;
+    sortTrades(button.dataset.sort);
+    const again = $("table-scroll").querySelector(`[data-sort="${button.dataset.sort}"]`);
+    if (again) again.focus({ preventScroll: true });
+  });
+  $("sort-by").addEventListener("change", (event) => { const [key, dir] = event.target.value.split(":"); sortTrades(key, Number(dir)); });
+  $("clear-filters").addEventListener("click", () => {
+    clearTradeFilters();
+    filters.day = "";
+    tagFilterStamp = "";
+    dashStamp = "";
+    renderDashboard();
+    renderTable();
+    renderReview();
+  });
+  $("bulk-toggle").addEventListener("click", () => setBulk(!bulkMode));
+  $("bulk-all").addEventListener("click", () => {
+    const keys = shownTrades().map((trade) => trade.key);
+    const all = keys.length && keys.every((key) => picked.has(key));
+    picked.clear();
+    if (!all) keys.forEach((key) => picked.add(key));
+    renderTable();
+  });
+  $("bulk-bar").addEventListener("submit", (event) => { event.preventDefault(); applyBulk(); });
+
+  // the trade panel
+  $("setup").addEventListener("change", (event) => { setupPick = event.target.value; markDirty(); });
+  $("mistakes").addEventListener("click", (event) => {
+    const chip = event.target.closest("[data-mistake]");
+    if (!chip) return;
+    const name = chip.dataset.mistake;
+    mistakePick = mistakePick.includes(name) ? mistakePick.filter((item) => item !== name) : [...mistakePick, name];
+    markDirty();
+    renderChoices();
+    const again = [...$("mistakes").children].find((item) => item.dataset.mistake === name);
+    if (again) again.focus({ preventScroll: true });
+  });
+  $("templates").addEventListener("click", (event) => { const chip = event.target.closest("[data-template]"); if (chip) insertTemplate(chip.dataset.template); });
+  $("trade-link").addEventListener("click", copyTradeLink);
+  $("history-btn").addEventListener("click", () => { if ($("note-history").hidden) openHistory(); else closeHistory(); });
+  $("note-history").addEventListener("click", (event) => { const button = event.target.closest("[data-restore]"); if (button) restoreVersion(Number(button.dataset.restore)); });
+
+  // screenshots: choose, paste or drop
+  $("shot-file").addEventListener("change", async (event) => { await addShots(event.target.files); event.target.value = ""; });
+  $("shots").addEventListener("click", (event) => { const shot = event.target.closest("[data-shot]"); if (shot) openShot(shot.dataset.shot); });
+  $("shot-delete").addEventListener("click", deleteShot);
+  $("shot-close").addEventListener("click", () => $("shot-dialog").close());
+  $("shot-dialog").addEventListener("click", (event) => { if (event.target === $("shot-dialog")) $("shot-dialog").close(); });
+  $("shot-dialog").addEventListener("keydown", (event) => event.stopPropagation()); // page shortcuts stay out of it
+  $("shot-dialog").addEventListener("close", () => $("shot-full").removeAttribute("src"));
+  document.addEventListener("paste", (event) => {
+    if (pageName() !== "log" || !selectedTrade()) return;
+    const files = [...((event.clipboardData && event.clipboardData.files) || [])].filter((file) => file.type.startsWith("image/"));
+    if (!files.length || event.clipboardData.getData("text/plain")) return; // copied text can carry a picture of itself
+    event.preventDefault();
+    addShots(files);
+  });
+  const panel = $("editor");
+  const carriesFiles = (event) => event.dataTransfer && [...event.dataTransfer.types].includes("Files");
+  panel.addEventListener("dragover", (event) => { if (carriesFiles(event)) { event.preventDefault(); panel.classList.add("dropping"); } });
+  panel.addEventListener("dragleave", (event) => { if (!panel.contains(event.relatedTarget)) panel.classList.remove("dropping"); });
+  panel.addEventListener("drop", (event) => {
+    if (!carriesFiles(event)) return;
+    event.preventDefault();
+    panel.classList.remove("dropping");
+    addShots(event.dataTransfer.files);
+  });
+
+  // settings: the lists and your own template
+  $("set-writing-body").addEventListener("click", (event) => {
+    const chip = event.target.closest("[data-drop-choice]");
+    if (chip) changeChoice("/api/choices/remove", chip.dataset.dropChoice, chip.dataset.name);
+  });
+  for (const kind of ["setup", "mistake"]) {
+    $(`${kind}-add`).addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const input = event.target.elements.name;
+      if (input.value.trim() && await changeChoice("/api/choices", kind, input.value)) input.value = "";
+    });
+  }
+  $("my-template").value = myTemplate();
+  $("template-save").addEventListener("click", () => {
+    try {
+      localStorage.setItem("journal-note-template", $("my-template").value);
+      $("writing-msg").textContent = $("my-template").value.trim() ? "Template saved." : "Your template is empty, so its button is hidden.";
+    } catch (error) { $("writing-msg").textContent = "This browser could not save it"; }
+    renderTemplates();
+  });
+  renderTemplates();
+
+  // the day card
+  for (const id of ["day-plan", "day-review"]) $(id).addEventListener("input", () => { dayDirty = true; daySeq += 1; $("day-state").textContent = "Unsaved"; });
+  $("day-form").addEventListener("submit", (event) => { event.preventDefault(); saveDay(); });
+  $("day-date").addEventListener("change", (event) => openDay(event.target.value));
+  $("day-prev").addEventListener("click", () => shiftDay(-1));
+  $("day-next").addEventListener("click", () => shiftDay(1));
+  $("day-today").addEventListener("click", () => openDay(dayKey(Date.now() / 1000)));
+  $("day-result").addEventListener("click", (event) => { if (event.target.closest("[data-day-trades]")) goTrades({ day: dayOpen, status: "closed" }); });
+  $("day-note-open").addEventListener("click", () => goDay(filters.day));
+
+  // keys
+  $("search").addEventListener("keydown", (event) => {
+    if (event.key !== "Escape") return;
+    event.preventDefault();
+    if (!$("search").value) { $("search").blur(); return; }
+    $("search").value = "";
+    filters.q = "";
+    renderTable();
+    renderReview();
+  });
+  document.addEventListener("keydown", (event) => {
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "s") {
+      event.preventDefault();
+      saveEverything();
+      return;
+    }
+    const typing = ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName);
+    if (typing || event.ctrlKey || event.metaKey || event.altKey || document.querySelector("dialog[open]") || !$("cmd").hidden) return;
+    if (event.key === "/") {
+      event.preventDefault();
+      goPage("log");
+      $("search").focus();
+      $("search").select();
+      return;
+    }
+    if (pageName() !== "log" || bulkMode || !selectedTrade()) return;
+    const star = event.shiftKey && /^Digit([1-5])$/.exec(event.code);
+    if (star) { event.preventDefault(); event.stopImmediatePropagation(); rateTrade(Number(star[1])); }
+    else if (event.key === "n") { event.preventDefault(); $("note").focus(); }
+  });
+}
+
+// ---------------------------------------------------------------------------------------------
 // Export the trades the Trades page shows (its range, status, tag and search) as CSV or Excel.
 // ---------------------------------------------------------------------------------------------
-const EXPORT_COLUMNS = ["Account", "Account name", "Ticket", "Symbol", "Side", "Volume", "Open time", "Close time", "Open price", "Close price", "Stop loss", "Take profit", "First stop", "First target", "Initial risk", "R-multiple", "Profit", "Commission", "Swap", "Fee", "Net", "Currency", "Status", "Exit", "Magic", "Bot name", "Placed by", "Comment", "Tags", "Rating", "Note"];
+const EXPORT_COLUMNS = ["Account", "Account name", "Ticket", "Symbol", "Side", "Volume", "Open time", "Close time", "Open price", "Close price", "Stop loss", "Take profit", "First stop", "First target", "Initial risk", "R-multiple", "Profit", "Commission", "Swap", "Fee", "Net", "Currency", "Status", "Exit", "Magic", "Bot name", "Placed by", "Comment", "Setup", "Mistakes", "Tags", "Rating", "Note"];
 
 function exportNumber(value) {
   const number = Number(value);
@@ -5887,7 +6535,7 @@ function localStamp(ts) {
   return `${isoDate(date)} ${two(date.getHours())}:${two(date.getMinutes())}:${two(date.getSeconds())}`;
 }
 function exportRows() {
-  return filteredTrades().map((t) => {
+  return shownTrades().map((t) => {
     const magic = Number(t.magic || 0);
     return [
       t.login, t.account || "", t.position_id, t.symbol, t.side, exportNumber(t.volume),
@@ -5896,6 +6544,7 @@ function exportRows() {
       exportNumber(t.initial_sl), exportNumber(t.initial_tp), exportNumber(t.risk), exportNumber(t.r),
       exportNumber(t.profit), exportNumber(t.commission), exportNumber(t.swap), exportNumber(t.fee), exportNumber(t.net),
       t.currency || "", t.status, t.exit || "", magic, botName(magic), magic ? "Bot" : "Manual", t.comment || "",
+      t.setup || "", (t.mistakes || []).join(", "),
       (t.tags || []).join(", "), t.rating || null, t.note || "",
     ];
   });
@@ -6096,6 +6745,8 @@ async function saveNotifyExtra(values) {
 function renderBackup(status) {
   const pending = status && status.pending;
   $("backup-pending").hidden = !pending;
+  const daily = (status && status.daily) || null;
+  if (daily) $("backup-daily").textContent = daily.count ? `Last one ${new Date(daily.last * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}. ${daily.count} kept in data\\backups on the PC.` : "The first one is saved a minute after the Journal starts.";
   if (pending) {
     const when = pending.created ? ` made ${new Date(pending.created * 1000).toLocaleString()}` : "";
     $("backup-pending-text").textContent = `A backup${when} is ready to restore. It finishes the next time the Journal starts: on the PC, double-click restart-journal.bat in the Journal folder.`;
@@ -6123,6 +6774,7 @@ async function uploadBackup(file) {
 }
 
 function bindExtras() {
+  bindJournaling();
   $("trade-flags").addEventListener("click", (event) => {
     const chip = event.target.closest("[data-flag]");
     if (chip) toggleFlag(chip.dataset.flag);
@@ -6144,8 +6796,7 @@ function bindExtras() {
     const tags = typedTags();
     tags.push(button.dataset.addTag);
     $("tags").value = tags.join(", ");
-    dirty = true;
-    $("save-state").textContent = "Unsaved";
+    markDirty();
     renderTagSuggest();
     $("tags").focus();
   });
@@ -6666,6 +7317,7 @@ async function startJournal() {
   me = info.user;
   document.documentElement.dataset.auth = "loading"; // the loading screen stays up until the first data is drawn
   applyAccess();
+  loadTradeView();
   bind();
   bindBell();
   bindNotifySettings();
@@ -6691,7 +7343,8 @@ async function startJournal() {
   await Promise.race([ready, new Promise((resolve) => setTimeout(resolve, 10000))]);
   reveal();
   setInterval(renderSessionClocks, 1000);
-  setInterval(refresh, 3000);
+  loadDays();
+  setInterval(poll, 3000);
   setInterval(renderServerLive, 5000);
   setInterval(renderGreeting, 60000);
   setInterval(() => { if (!$("page-overview").hidden) loadRisk(false); if (!$("page-log").hidden) loadKill(false); }, 15000);
@@ -6762,6 +7415,8 @@ const CMD_ITEMS = [
   { q: "notifications alerts bell", label: "Notification settings", hint: "", go: () => goTo("settings", "#settings-notify") },
   { q: "kill switch stop pause resume restart close all emergency", label: "Kill switch", hint: "", go: () => goTo("log", "#kill-card") },
   { q: "review queue unreviewed no note tag rating", label: "Review queue", hint: "", go: () => goTo("overview", "#review-queue") },
+  { q: "day journal daily note plan review", label: "Day journal", hint: "", go: () => goDay(dayKey(Date.now() / 1000)) },
+  { q: "setups mistakes lists template", label: "Setups, mistakes and template", hint: "", go: () => goTo("settings", "#set-writing") },
   { q: "bot names magic number ea expert", label: "Bot names", hint: "", go: () => goTo("settings", "#set-bots") },
   { q: "risk limits drawdown", label: "Risk alerts", hint: "", go: () => goTo("settings", "#settings-risk") },
 ];

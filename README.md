@@ -23,6 +23,13 @@ Nothing leaves your computer except the price lookups for your investments. Pass
 - **Initial risk** is what the first stop would have lost, before costs. The **R-multiple** is the net result divided by that risk (+2R earned twice what was risked). A trade that had no stop when it opened, or whose first stop isn't known, shows a dash.
 - **Quick filters:** No note, Unrated, Wins, Losses, Bot and Manual. They work together (*Losses* + *No note*), and with the range, status, tag and search.
 - **Filter by tag** (or *Untagged*), and **export** the list as shown to **CSV** or **Excel** (.xlsx, with a frozen header and filters). The export has the stops, targets, initial risk, R-multiple and bot name too.
+- **Setups and mistakes:** pick them per trade from lists you keep in Settings; Insights compares each one's profit and win rate.
+- **Screenshots:** paste, drop or choose PNG, JPEG or WebP images (10 MB each, 12 per trade).
+- **Note templates:** buttons under the note add questions to answer. Write your own in Settings.
+- **Nothing typed gets lost:** notes save with Save or Ctrl+S, and by themselves when you pick another trade or leave the page. The newest 20 earlier versions are under *Earlier versions*.
+- **Select** adds tags, a rating, a setup or a mistake to many trades at once. Column headings sort the list, and filters and order are remembered on each device. *Copy link* gives an address that opens one trade.
+- **Day Journal** (Dashboard): a plan and a review for each day, private to each user. A dot in the calendar marks days that have one.
+- Press `?` for the keyboard shortcuts.
 
 ### Watchlist
 - Live prices from your terminals for the symbols you trade plus any you add, with change, spread and day range. The refresh rate is adjustable.
@@ -99,7 +106,7 @@ Nothing leaves your computer except the price lookups for your investments. Pass
 - Each kind is switched on or off per user in Settings → Notifications, and goes wherever your notifications go (Telegram included).
 
 ### Backup and restore
-- Settings → Backup & Restore (admins): **Download** a .zip of everything MetaTrader can't give back (users and PINs, settings, notes and tags, stops and bot names, notifications and Telegram, portfolio, watchlist, risk limits, saved history).
+- Settings → Backup & Restore (admins): **Download** a .zip of everything MetaTrader can't give back (users and PINs, settings, notes, tags and screenshots, stops and bot names, notifications and Telegram, portfolio, watchlist, risk limits, saved history).
 - **Restore** checks the file first and saves your current data to `data/backups/` before anything changes. The restore finishes the next time the Journal starts: double-click `restart-journal.bat`.
 - On a new PC: install the Journal, start it once, restore the backup, then run `restart-journal.bat`.
 
@@ -216,7 +223,8 @@ Delete or rename `mt5-weekend.ps1`, then restart the Journal.
 | `data/watchlist.json` | Watchlist symbols |
 | `data/widget-key.txt` | Key for the desktop widget (not included in backups) |
 | `data/risk.json`, `data/alerts-state.json` | Risk limits, and which alerts and reports have been sent |
-| `data/backups/` | Your data as it was before each restore |
+| `data/shots/` | Screenshots attached to trades |
+| `data/backups/` | Your data as it was before each restore, and an automatic copy each day (the newest 14, without screenshots) |
 | `data/known-terminals.json` | Terminals seen logged in, used for the offline warning |
 | `data/logs/` | Terminal connection logs and the weekend log |
 | `mt5-weekend.ps1` | The weekend pause, run every 10 minutes by the Journal |

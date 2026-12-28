@@ -112,6 +112,8 @@ def build_state(terminals: list[dict], snapshots: dict[str, dict], notes: dict[s
             trade["note"] = journal.get("note") or ""
             trade["tags"] = list(journal.get("tags") or [])
             trade["rating"] = journal.get("rating")
+            trade["setup"] = journal.get("setup") or ""
+            trade["mistakes"] = list(journal.get("mistakes") or [])
             trade["demo"] = demo
             trades.append(trade)
         accounts.append(

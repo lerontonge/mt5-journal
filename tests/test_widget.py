@@ -198,7 +198,13 @@ def test_signing_in_still_works_and_does_not_open_the_widget(journal):
     assert client.get("/api/state").status_code == 401
     assert client.post("/api/auth/login", json={"user_id": user["id"], "pin": "1111"}).status_code == 401
     assert client.post("/api/auth/login", json={"user_id": user["id"], "pin": "2468"}).status_code == 200
-    assert client.get("/api/state").json()["accounts"][0]["login"] == 75123456
+    first = client.get("/api/state")
+    assert first.json()["accounts"][0]["login"] == 75123456 and first.json()["trades"][0]["shots"] == []
+    # nothing changed: a short answer; a new note: all of it again
+    assert client.get("/api/state", headers={"If-None-Match": first.headers["etag"]}).status_code == 304
+    trade = first.json()["trades"][0]
+    assert client.put(f"/api/notes/{trade['login']}/{trade['position_id']}", json={"note": "x"}).status_code == 200
+    assert client.get("/api/state", headers={"If-None-Match": first.headers["etag"]}).status_code == 200
     assert client.get("/api/investments").status_code == 200
     assert client.get("/api/widget").status_code == 401
 

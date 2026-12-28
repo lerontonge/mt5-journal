@@ -83,6 +83,7 @@
           'journal-news-tab',
           'journal-effects',
           'journal-equity-unit',
+          'journal-note-template',
         ];
         var synced = {};
         SYNC.forEach(function (key) {
@@ -263,7 +264,7 @@
     </script>
     <link
       rel="stylesheet"
-      href="/styles.css?v=76"
+      href="/styles.css?v=77"
     />
   </head>
   <body>
@@ -675,6 +676,34 @@
           aria-label="Review queue"
           hidden
         ></section>
+        <section
+          id="day-card"
+          class="risk-card day-card"
+          aria-labelledby="day-title"
+        >
+          <div class="risk-head">
+            <h2 id="day-title">Day Journal</h2>
+            <span id="day-result" class="day-result"></span>
+            <div class="day-nav">
+              <button type="button" id="day-today" class="ghost" hidden>Today</button>
+              <button type="button" id="day-prev" class="ghost" aria-label="Previous day">‹</button>
+              <input type="date" id="day-date" aria-label="Day" />
+              <button type="button" id="day-next" class="ghost" aria-label="Next day">›</button>
+            </div>
+          </div>
+          <form id="day-form">
+            <label>Plan
+              <textarea id="day-plan" rows="4" maxlength="8000" placeholder="Levels, news to watch, what you will and won't trade."></textarea>
+            </label>
+            <label>Review
+              <textarea id="day-review" rows="4" maxlength="8000" placeholder="How the day went, and what to take into tomorrow."></textarea>
+            </label>
+            <div class="editor-actions">
+              <button type="submit">Save day</button>
+              <span id="day-state" class="save-state" role="status"></span>
+            </div>
+          </form>
+        </section>
         <section
           class="session-panel"
           aria-label="Forex trading sessions"
@@ -1145,8 +1174,19 @@
                 <input
                   id="search"
                   type="search"
-                  placeholder="Symbol, note, tag, magic"
+                  placeholder="Symbol, note, tag, setup, magic"
                 />
+              </label>
+              <label class="sort-field">Sort
+                <select id="sort-by">
+                  <option value="when:-1">Newest first</option>
+                  <option value="when:1">Oldest first</option>
+                  <option value="net:-1">Best result</option>
+                  <option value="net:1">Worst result</option>
+                  <option value="hold:-1">Held longest</option>
+                  <option value="volume:-1">Largest size</option>
+                  <option value="symbol:1">Symbol</option>
+                </select>
               </label>
               <p
                 id="count"
@@ -1160,6 +1200,9 @@
               >
                 Clear day
               </button>
+              <button type="button" id="day-note-open" class="ghost" hidden>Day journal</button>
+              <button type="button" id="clear-filters" class="ghost" hidden>Clear filters</button>
+              <button type="button" id="bulk-toggle" class="btn outlined" aria-pressed="false">Select</button>
               <div class="export-wrap">
                 <button
                   type="button"
@@ -1249,6 +1292,23 @@
                 Manual
               </button>
             </div>
+            <form id="bulk-bar" class="bulk-bar" aria-label="Change the selected trades" hidden>
+              <strong id="bulk-count"></strong>
+              <button type="button" id="bulk-all" class="ghost"></button>
+              <input id="bulk-tags" type="text" placeholder="Add tags" aria-label="Tags to add" />
+              <select id="bulk-rating" aria-label="Rating to set">
+                <option value="">Rating</option>
+                <option value="1">1 star</option>
+                <option value="2">2 stars</option>
+                <option value="3">3 stars</option>
+                <option value="4">4 stars</option>
+                <option value="5">5 stars</option>
+              </select>
+              <select id="bulk-setup" aria-label="Setup to set"></select>
+              <select id="bulk-mistake" aria-label="Mistake to add"></select>
+              <button type="submit" id="bulk-apply">Apply</button>
+              <span id="bulk-msg" class="save-state" role="status"></span>
+            </form>
             <div
               id="table-scroll"
               class="table-scroll"
@@ -1271,7 +1331,7 @@
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z" /><path d="M13.5 6.5l4 4" /></svg>
               <strong>Pick a trade</strong>
               <span>Its details, rating, tags and notes open here.</span>
-              <span class="key-hint"><kbd>J</kbd> <kbd>K</kbd> move through the list</span>
+              <span class="key-hint"><kbd>J</kbd> <kbd>K</kbd> move through the list, <kbd>?</kbd> for more</span>
             </div>
             <form
               id="editor-form"
@@ -1300,6 +1360,13 @@
                 role="group"
                 aria-label="Rating"
               ></div>
+              <label>Setup
+                <select id="setup"></select>
+              </label>
+              <div id="mistakes-field" class="field" role="group" aria-labelledby="mistakes-label">
+                <span id="mistakes-label" class="field-label">Mistakes</span>
+                <div id="mistakes" class="chip-set tag-suggest"></div>
+              </div>
               <label
                 >Tags
                 <input
@@ -1321,6 +1388,15 @@
                   placeholder="What you saw, what you did, what you would repeat."
                 ></textarea>
               </label>
+              <div id="templates" class="chip-set tag-suggest" role="group" aria-label="Add questions to the note"></div>
+              <div class="field">
+                <div class="shot-head">
+                  <span class="field-label">Screenshots</span>
+                  <label class="btn outlined file-btn">Add<input id="shot-file" type="file" accept="image/png,image/jpeg,image/webp" multiple aria-label="Add screenshots" /></label>
+                </div>
+                <div id="shots" class="shots"></div>
+                <span id="shot-msg" class="save-state" role="status"></span>
+              </div>
               <div class="editor-actions">
                 <button type="submit">Save note</button>
                 <button
@@ -1334,8 +1410,14 @@
                 <span
                   id="save-state"
                   class="save-state"
+                  role="status"
                 ></span>
               </div>
+              <div class="editor-more">
+                <button type="button" id="history-btn" class="linkish" aria-expanded="false" aria-controls="note-history">Earlier versions</button>
+                <button type="button" id="trade-link" class="linkish">Copy link</button>
+              </div>
+              <div id="note-history" class="note-history" hidden></div>
             </form>
           </aside>
         </div>
@@ -1688,6 +1770,15 @@
                 id="tag-insight"
                 data-anim
               ></div>
+            </article>
+            <article class="insight-card">
+              <h3>Profit / Loss by Setup</h3>
+              <div id="setup-insight" data-anim></div>
+            </article>
+            <article class="insight-card">
+              <h3>Profit / Loss by Mistake</h3>
+              <p class="sub">A trade with two mistakes counts in both.</p>
+              <div id="mistake-insight" data-anim></div>
             </article>
             <article class="insight-card">
               <h3>Profit / Loss by Rating</h3>
@@ -2234,6 +2325,7 @@
             <a href="#settings-notify">Alerts</a>
             <a href="#settings-risk">Risk</a>
             <a href="#set-bots">Bots</a>
+            <a href="#set-writing">Writing</a>
             <a href="#set-backup">Backup</a>
             <a href="#set-look">Look</a>
             <a href="#set-privacy">Privacy</a>
@@ -2801,6 +2893,33 @@
             class="form-msg"
             role="status"
           ></p>
+          <div class="settings-divider"></div>
+          <div id="set-writing">
+            <h2>Setups, Mistakes & Template</h2>
+            <p class="sub">
+              What you can pick in a trade's panel. The lists are shared by
+              everyone who uses the Journal. Removing a name leaves it on trades
+              that already have it.
+            </p>
+          </div>
+          <div id="set-writing-body" class="writing">
+            <h3>Setups</h3>
+            <div id="setup-list" class="chip-set"></div>
+            <form id="setup-add" class="inline-form">
+              <input name="name" maxlength="40" autocomplete="off" placeholder="London breakout" aria-label="New setup" />
+              <button type="submit">Add</button>
+            </form>
+            <h3>Mistakes</h3>
+            <div id="mistake-list" class="chip-set"></div>
+            <form id="mistake-add" class="inline-form">
+              <input name="name" maxlength="40" autocomplete="off" placeholder="Traded the news" aria-label="New mistake" />
+              <button type="submit">Add</button>
+            </form>
+            <h3>Your note template</h3>
+            <textarea id="my-template" rows="5" maxlength="3900" aria-label="Your note template" placeholder="Your own questions, one per line. They get a button under the note."></textarea>
+            <div><button type="button" id="template-save" class="btn tonal">Save template</button></div>
+            <p id="writing-msg" class="form-msg" role="status"></p>
+          </div>
           <div
             id="backup-section"
             hidden
@@ -2810,7 +2929,7 @@
               <h2>Backup & Restore</h2>
               <p class="sub">
                 Everything the Journal keeps that MetaTrader can't give back:
-                users and PINs, settings, notes and tags, notifications
+                users and PINs, settings, notes, tags and screenshots, notifications
                 (Telegram included), portfolio, watchlist, risk limits and
                 saved account history. Keep the file private.
               </p>
@@ -2828,6 +2947,9 @@
                 download
                 >Download</a
               >
+            </div>
+            <div class="settings-row">
+              <span>Automatic daily copy<small id="backup-daily"></small><small>Screenshots are only in the backups you download.</small></span>
             </div>
             <div class="settings-row">
               <span
@@ -3159,6 +3281,13 @@
     >
       <div id="kill-body"></div>
     </dialog>
+    <dialog id="shot-dialog" class="shot-dialog" aria-label="Screenshot">
+      <img id="shot-full" alt="Trade screenshot" />
+      <div class="shot-actions">
+        <button type="button" id="shot-delete" class="ghost">Delete</button>
+        <button type="button" id="shot-close" class="btn tonal">Close</button>
+      </div>
+    </dialog>
     <div
       id="help-pop"
       class="help-pop"
@@ -3167,10 +3296,14 @@
       <h2>Shortcuts</h2>
       <p><kbd>⌘</kbd>/<kbd>Ctrl</kbd> <kbd>K</kbd> search</p>
       <p><kbd>1</kbd>–<kbd>6</kbd> pages</p>
+      <p><kbd>/</kbd> search trades</p>
       <p><kbd>J</kbd> <kbd>K</kbd> next / previous trade</p>
+      <p><kbd>N</kbd> write a note</p>
+      <p><kbd>Shift</kbd> <kbd>1</kbd>–<kbd>5</kbd> rate the trade</p>
+      <p><kbd>⌘</kbd>/<kbd>Ctrl</kbd> <kbd>S</kbd> save</p>
       <p><kbd>?</kbd> this help</p>
       <p><kbd>Esc</kbd> close</p>
     </div>
-    <script src="/app.js?v=84"></script>
+    <script src="/app.js?v=85"></script>
   </body>
 </html>

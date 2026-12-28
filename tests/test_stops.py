@@ -150,4 +150,4 @@ def test_new_tables_leave_the_notes_alone(tmp_path):
     StopStore(path), MagicStore(path)
     assert JournalStore(path).all_notes()["1:2"]["note"] == "kept"
     tables = {row[0] for row in sqlite3.connect(path).execute("SELECT name FROM sqlite_master WHERE type='table'")}
-    assert tables == {"notes", "stops", "magic_names"}
+    assert tables >= {"notes", "stops", "magic_names"}

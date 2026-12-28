@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import gzip
+import hashlib
 import json
 import logging
 import os
@@ -14,7 +16,7 @@ from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel
 
 from app.archive import Archive
 from app.brokerclock import BrokerClock
@@ -27,6 +29,8 @@ from app.notify import NotifyStore, Watcher, send_ntfy, send_telegram, link_tele
 from app.book import build_state
 from app.discovery import discover
 from app.investments import InvestStore, install_error_handler, make_router as make_invest_router
+from app.journal_api import make_router as make_journal_router
+from app.shots import ShotStore
 from app.store import JournalStore
 from app.watchlist import WatchlistStore
 from app import magics, weekend, widget
@@ -56,6 +60,8 @@ magic_names = magics.MagicStore(DATA / "journal.sqlite")
 invest = InvestStore(DATA / "journal.sqlite")
 install_error_handler(app)
 app.include_router(make_invest_router(invest))
+shots = ShotStore(DATA / "journal.sqlite", DATA / "shots")  # screenshots attached to trades
+app.include_router(make_journal_router(store, shots))
 watchlist = WatchlistStore(WATCHLIST_PATH)
 _last_watch_touch = 0.0
 supervisor = None
@@ -64,34 +70,6 @@ supervisor = None
 class WatchlistOp(BaseModel):
     op: str
     symbol: str | None = None
-
-
-class NoteIn(BaseModel):
-    note: str = ""
-    tags: list[str] = Field(default_factory=list)
-    rating: int | None = None
-
-    @field_validator("note")
-    @classmethod
-    def clip_note(cls, value: str) -> str:
-        return value[:8000]
-
-    @field_validator("tags")
-    @classmethod
-    def clean_tags(cls, value: list[str]) -> list[str]:
-        tags = []
-        for raw in value:
-            tag = " ".join(raw.strip().lower().split())
-            if tag and tag not in tags:
-                tags.append(tag[:32])
-        return tags[:12]
-
-    @field_validator("rating")
-    @classmethod
-    def check_rating(cls, value: int | None) -> int | None:
-        if value is not None and value not in (1, 2, 3, 4, 5):
-            raise ValueError("rating must be from 1 to 5")
-        return value
 
 
 class Supervisor:
@@ -194,6 +172,7 @@ def startup() -> None:
     alerts.start()  # risk limits, daily and weekly reports, news heads-up
     friday.start()  # Friday close-out (off until switched on in Settings)
     weekend.start(ROOT)  # closes MetaTrader for the weekend and reopens it after (mt5-weekend.ps1)
+    backup.start_daily(DATA)  # a copy a day in data/backups
     network.start(app, DATA)  # links through Tailscale and NetBird
 
 
@@ -598,6 +577,9 @@ def _terminals() -> list[dict]:
 def _full_state() -> dict:
     snapshots, now = _snapshots(), time.time()
     result = build_state(_terminals(), snapshots, store.all_notes(), now, archive, stops.merge(snapshots, now))
+    pictures = shots.all()
+    for trade in result["trades"]:
+        trade["shots"] = pictures.get(trade["key"], [])
     result["magic_names"] = magic_names.all()
     result["known_terminals"] = _known_terminals(result.get("terminals") or [])
     return result
@@ -699,7 +681,7 @@ def download_backup(request: Request) -> Response:
 @app.get("/api/backup/status")
 def backup_status(request: Request) -> dict:
     _backup_admin(request)
-    return {"pending": backup.pending(DATA), "restored": len(RESTORED)}
+    return {"pending": backup.pending(DATA), "restored": len(RESTORED), "daily": backup.daily_status(DATA)}
 
 
 @app.post("/api/backup/restore")
@@ -806,14 +788,31 @@ def press_kill(body: KillIn, request: Request) -> dict:
         raise HTTPException(status_code=400, detail=str(error))
 
 
+def _state_reply(request: Request, result: dict) -> Response:
+    """The page asks every 3 seconds. When nothing changed since the answer it has, it gets a short "not modified"."""
+    steady = {key: value for key, value in result.items() if key != "as_of"}
+    steady["terminals"] = [{key: value for key, value in row.items() if key != "updated_at"} for row in result["terminals"]]
+    steady["accounts"] = [{key: value for key, value in row.items() if key != "seen_at" or not row.get("live")} for row in result["accounts"]]
+    tag = '"' + hashlib.sha256(json.dumps(steady, sort_keys=True).encode("utf-8")).hexdigest()[:32] + '"'
+    headers = {"ETag": tag, "Cache-Control": "no-store", "Vary": "Accept-Encoding"}
+    if request.headers.get("if-none-match") == tag:
+        return Response(status_code=304, headers=headers)
+    blob = json.dumps(result, separators=(",", ":")).encode("utf-8")
+    if "gzip" in request.headers.get("accept-encoding", ""):
+        blob = gzip.compress(blob, 1)
+        headers["Content-Encoding"] = "gzip"
+    return Response(blob, media_type="application/json", headers=headers)
+
+
 @app.get("/api/state")
-def state(request: Request) -> dict:
+def state(request: Request) -> Response:
     user = _user(request)
     result = auth.filter_state(_full_state(), user)
     result["server"] = {"started_at": STARTED_AT, "pid": os.getpid()}
     result["notifications"] = notes_store.summary(user)
     result["magic_names"] = magics.for_trades(result["magic_names"], result["trades"])
-    return result
+    result["choices"] = store.choices()
+    return _state_reply(request, result)
 
 
 @app.get(widget.PATH)
@@ -886,15 +885,6 @@ def change_watchlist(body: WatchlistOp) -> dict:
         return watchlist.apply(body.op, body.symbol)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
-
-
-@app.put("/api/notes/{login}/{position_id}")
-def save_note(login: int, position_id: int, body: NoteIn, request: Request) -> dict:
-    if not auth.allowed(_user(request), login):
-        raise HTTPException(status_code=403, detail="Not your account")
-    if login <= 0 or position_id <= 0:
-        raise HTTPException(status_code=400, detail="Invalid trade")
-    return store.upsert(f"{login}:{position_id}", body.note, body.tags, body.rating)
 
 
 @app.get("/")

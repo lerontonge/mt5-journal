@@ -8,16 +8,21 @@ sessions and network status are left out: they rebuild themselves.
 Restoring never overwrites anything while the journal runs. The backup is checked, the current data is saved to
 data/backups/before-restore-<time>.zip, and the files wait in data/restore-pending/ until the journal next starts,
 when they are put in place before anything opens them.
+
+Once a day the running journal also saves a copy by itself in data/backups/auto-<date>.zip and keeps the newest 14.
+Those leave out the screenshots, which would be repeated in every copy; the downloaded backup has them.
 """
 
 from __future__ import annotations
 
 import io
 import json
+import logging
 import re
 import shutil
 import sqlite3
 import tempfile
+import threading
 import time
 import zipfile
 from pathlib import Path
@@ -37,6 +42,9 @@ TOP_FILES = (
 )
 DATABASE = "journal.sqlite"
 FOLDERS = ("settings", "archive")  # their *.json files
+_SHOT = re.compile(r"^shots/[0-9a-f]{32}\.(?:png|jpg|webp)$")
+_AUTO = re.compile(r"^auto-\d{8}\.zip$")
+KEEP_DAILY = 14
 _IN_FOLDER = re.compile(r"^(?:settings|archive)/[A-Za-z0-9@_-][A-Za-z0-9@._-]{0,119}\.json$")
 MAX_TOTAL = 1024 * 1024 * 1024  # 1 GB unpacked
 PENDING = "restore-pending"
@@ -46,22 +54,24 @@ LOCK_WAIT = 10  # seconds to wait for another program that is using a file
 
 def allowed_name(name: str) -> bool:
     """Only the journal's own files, by name: nothing else can be written by a restore."""
-    return name in TOP_FILES or name == DATABASE or bool(_IN_FOLDER.match(name))
+    return name in TOP_FILES or name == DATABASE or bool(_IN_FOLDER.match(name) or _SHOT.match(name))
 
 
 class BackupError(ValueError):
     pass
 
 
-def _files(data: Path) -> list[tuple[str, Path]]:
+def _files(data: Path, shots: bool = True) -> list[tuple[str, Path]]:
     out = [(name, data / name) for name in TOP_FILES if (data / name).is_file()]
     for folder in FOLDERS:
         if (data / folder).is_dir():
             out += [(f"{folder}/{path.name}", path) for path in sorted((data / folder).glob("*.json")) if path.is_file()]
+    if shots and (data / "shots").is_dir():
+        out += [(f"shots/{path.name}", path) for path in sorted((data / "shots").iterdir()) if path.is_file()]
     return [(name, path) for name, path in out if allowed_name(name)]
 
 
-def make(data: Path) -> bytes:
+def make(data: Path, shots: bool = True) -> bytes:
     """The zip, built in memory. The database is copied with SQLite's own backup, so it is consistent."""
     buffer = io.BytesIO()
     names = []
@@ -79,7 +89,7 @@ def make(data: Path) -> bytes:
                     source.close()
                 archive.write(copy, DATABASE)
             names.append(DATABASE)
-        for name, path in _files(data):
+        for name, path in _files(data, shots):
             try:
                 archive.writestr(name, path.read_bytes())
                 names.append(name)
@@ -237,3 +247,41 @@ def apply_pending(data: Path) -> list[str]:
         done.append(name)
     shutil.rmtree(folder)
     return done
+
+
+def daily(data: Path, clock=time.time) -> Path | None:
+    """Today's automatic copy, if there isn't one yet. Older ones beyond the newest 14 are removed."""
+    folder = data / "backups"
+    target = folder / time.strftime("auto-%Y%m%d.zip", time.localtime(clock()))
+    if target.exists():
+        return None
+    folder.mkdir(parents=True, exist_ok=True)
+    temp = target.with_suffix(".tmp")
+    temp.write_bytes(make(data, shots=False))
+    temp.replace(target)
+    for old in _daily_files(data)[KEEP_DAILY:]:
+        old.unlink(missing_ok=True)
+    return target
+
+
+def _daily_files(data: Path) -> list[Path]:
+    folder = data / "backups"
+    return sorted((path for path in folder.glob("auto-*.zip") if _AUTO.match(path.name)), reverse=True) if folder.is_dir() else []
+
+
+def daily_status(data: Path) -> dict:
+    files = _daily_files(data)
+    return {"count": len(files), "last": files[0].stat().st_mtime if files else None}
+
+
+def start_daily(data: Path) -> None:
+    def loop() -> None:
+        time.sleep(60)  # let the journal start first
+        while True:
+            try:
+                daily(data)
+            except Exception:  # noqa: BLE001 - tried again in an hour
+                logging.getLogger("journal").exception("the daily backup could not be saved")
+            time.sleep(3600)
+
+    threading.Thread(target=loop, name="daily-backup", daemon=True).start()

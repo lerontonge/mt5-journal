@@ -69,7 +69,7 @@ def test_restore_works_while_another_program_has_the_database_open(tmp_path):
     data = make_data(tmp_path)
     blob = backup.make(data)
     other = sqlite3.connect(data / "journal.sqlite")
-    other.execute("INSERT INTO notes VALUES ('1:6', 'later', '[]', NULL, '')")
+    other.execute("INSERT INTO notes (trade_key, note, updated_at) VALUES ('1:6', 'later', '')")
     other.commit()
     backup.stage(data, blob)
     assert "journal.sqlite" in backup.apply_pending(data)
