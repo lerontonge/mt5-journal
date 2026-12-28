@@ -7,7 +7,8 @@ the bell, pop-ups on open pages, ntfy and Telegram (each user chooses which kind
   midnight on this PC plus the open trades' current result (equity minus balance). Open drawdown is the open trades'
   loss as a share of the balance. Demo accounts can have limits too, and their alerts say "Demo". A warning comes at 80% of a limit and another when it is reached, each once:
   the daily one once per day, the drawdown one again only after it has recovered below half the limit.
-- Reports: Monday to Friday at the user's report time (this PC's clock), and on Fridays a week summary.
+- Reports: a daily one about each Monday to Friday, and a week summary on Fridays, each at the user's time (this
+  PC's clock). A time before noon means the day before: at midnight the report covers the day that just ended.
   Demo accounts are not in the reports.
 - News: high-impact releases for the user's currencies, the chosen number of minutes before.
 
@@ -25,6 +26,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from app.auth import allowed
+from app.notify import costs, trade_item
 
 log = logging.getLogger("journal.alerts")
 
@@ -32,6 +34,10 @@ CHECK_EVERY = 30  # seconds
 WARN_AT = 0.8  # share of a limit that gives the first warning
 REARM_BELOW = 0.5  # the drawdown alert can come again once it has recovered below this share of the limit
 NEWS_KEEP = 8 * 86400
+SETTLE = 60  # seconds after midnight before the day is reported, so its last deals have reached the history
+LIST_TRADES = 8  # closed trades listed per account in a daily report
+CREDIT = 3  # MetaTrader deal type: broker credit, which is not part of the balance
+CASH_TYPES = {2, 4, 5, 6, 12, 15, 16, 17}  # deposits, withdrawals, bonuses, dividends, interest...
 
 
 class RiskLimits:
@@ -94,7 +100,7 @@ def _num(value) -> float:
 
 
 class Alerts:
-    def __init__(self, store, users, state_fn, data_dir: Path, push, news_feed=None, clock=time.time, tz=None):
+    def __init__(self, store, users, state_fn, data_dir: Path, push, news_feed=None, clock=time.time, tz=None, offsets=dict, deals=None):
         self.store = store  # NotifyStore
         self.users = users  # UserStore
         self.state_fn = state_fn
@@ -104,6 +110,8 @@ class Alerts:
         self.news_feed = news_feed
         self.clock = clock
         self.tz = tz  # None: this PC's time zone
+        self.offsets = offsets  # login -> seconds the broker's clock is ahead (BrokerClock.offsets)
+        self.deals = deals  # login -> every deal of the account (Archive.deals), for the balance before and after
         self._lock = threading.Lock()
         self._stop = threading.Event()
 
@@ -222,27 +230,59 @@ class Alerts:
         return ids
 
     # --- reports ----------------------------------------------------------------------------------
-    def summary(self, state: dict, user: dict, since: float, until: float) -> dict[str, dict]:
+    def balances(self, login, balance: float, since: float, until: float, offset: float) -> dict:
+        """The balance at the start and end of the period, worked back from the current one through the deals."""
+        if self.deals is None:
+            return {}
+        during = after = cash = 0.0
+        for deal in self.deals(login):
+            kind = int(_num(deal.get("type")))
+            when = _num(deal.get("time")) - offset
+            if kind == CREDIT or when < since:
+                continue
+            amount = sum(_num(deal.get(key)) for key in ("profit", "swap", "commission", "fee"))
+            if when >= until:
+                after += amount
+                continue
+            during += amount
+            if kind in CASH_TYPES:
+                cash += amount
+        end = balance - after
+        return {"balance": round(end, 2), "start": round(end - during, 2), "cash": round(cash, 2)}
+
+    def summary(self, state: dict, user: dict, since: float, until: float, listed: int = 0) -> dict[str, dict]:
         """Per live account (that this user may see): closed trades in the period, open trades and balance.
 
-        Demo accounts are left out, because a report adds its accounts up.
+        Demo accounts are left out, because a report adds its accounts up. `listed` is how many closed trades to list
+        per account: the ones with the biggest results, if there are more.
         """
         out = {}
+        offsets = self.offsets()
+        names = state.get("magic_names") or {}
         for account in state.get("accounts") or []:
             login = account.get("login")
             if login is None or account.get("demo") or not allowed(user, login):
                 continue
+            offset = offsets.get(str(login), 0)
+            live = account.get("live", True) is not False
             trades = [t for t in state.get("trades") or [] if t.get("login") == login]
-            closed = [t for t in trades if t.get("status") == "closed" and since <= _num(t.get("close_time")) < until]
+            closed = [t for t in trades if t.get("status") == "closed" and since <= _num(t.get("close_time")) - offset < until]
             opened = [t for t in trades if t.get("status") == "open"]
-            if not closed and not opened and account.get("live", True) is False:
-                continue
+            if not closed and not opened and not live and _num(account.get("seen_at")) < since:
+                continue  # not used in this period; one closed for the weekend still counts in the total balance
             bots = [t for t in closed if int(_num(t.get("magic"))) != 0]
             manual = [t for t in closed if int(_num(t.get("magic"))) == 0]
             best = max(closed, key=lambda t: _num(t.get("net")), default=None)
             worst = min(closed, key=lambda t: _num(t.get("net")), default=None)
             balance = _num(account.get("balance"))
             floating = _num(account.get("equity")) - balance if account.get("equity") is not None else sum(_num(t.get("floating")) for t in opened)
+            symbols: dict[str, dict] = {}
+            for trade in closed:
+                row = symbols.setdefault(trade.get("symbol") or "?", {"net": 0.0, "trades": 0, "wins": 0})
+                row["net"] = round(row["net"] + _num(trade.get("net")), 2)
+                row["trades"] += 1
+                row["wins"] += _num(trade.get("net")) > 0
+            biggest = sorted(closed, key=lambda t: -abs(_num(t.get("net"))))[:listed]
             out[str(login)] = {
                 "login": login,
                 "name": account.get("name") or "",
@@ -250,48 +290,66 @@ class Alerts:
                 "net": round(sum(_num(t.get("net")) for t in closed), 2),
                 "trades": len(closed),
                 "wins": sum(1 for t in closed if _num(t.get("net")) > 0),
+                "losses": sum(1 for t in closed if _num(t.get("net")) < 0),
+                "won": round(sum(max(0.0, _num(t.get("net"))) for t in closed), 2),
+                "lost": round(sum(min(0.0, _num(t.get("net"))) for t in closed), 2),
+                "costs": round(sum(costs(t) for t in closed), 2),
                 "bots": round(sum(_num(t.get("net")) for t in bots), 2),
                 "manual": round(sum(_num(t.get("net")) for t in manual), 2),
                 "bot_trades": len(bots),
                 "manual_trades": len(manual),
                 "best": {"symbol": best.get("symbol") or "?", "net": round(_num(best.get("net")), 2)} if best else None,
                 "worst": {"symbol": worst.get("symbol") or "?", "net": round(_num(worst.get("net")), 2)} if worst else None,
+                "symbols": symbols,
+                "list": [
+                    {**trade_item(t, names), "at": _num(t.get("close_time")) - offset}
+                    for t in sorted(biggest, key=lambda t: _num(t.get("close_time")))
+                ],
                 "open": len(opened),
                 "floating": round(floating, 2),
+                "live": live,
                 "balance": round(balance, 2),
+                **self.balances(login, balance, since, until, offset),
             }
         return out
 
+    def due(self, now: float, at: str) -> tuple[datetime, float] | None:
+        """The day a report set for this time of day is about (its midnight), and where that day's figures end.
+        None while today's time has not come."""
+        hour, minute = (int(part) for part in at.split(":"))
+        local = self.local(now)
+        midnight = local.replace(hour=0, minute=0, second=0, microsecond=0)
+        if hour >= 12:
+            return (midnight, now + 1) if (local.hour, local.minute) >= (hour, minute) else None
+        if now < midnight.replace(hour=hour, minute=minute).timestamp() or now < midnight.timestamp() + SETTLE:
+            return None
+        return midnight - timedelta(days=1), midnight.timestamp()
+
     def check_reports(self, state: dict, now: float, memory: dict) -> list[int]:
         ids = []
-        local = self.local(now)
-        if local.weekday() >= 5:
-            return ids  # no trading on Saturdays; Sunday evening's open is in Monday's report
-        today = local.strftime("%Y-%m-%d")
         sent = memory.setdefault("reports", {})
         for user in self.users.list():
             prefs = self.store.extra(user["id"])
-            if not (prefs.get("daily_report") or prefs.get("weekly_report")):
-                continue
-            hour, minute = (int(part) for part in str(prefs.get("report_time") or "18:00").split(":"))
-            if (local.hour, local.minute) < (hour, minute):
-                continue
             mine = sent.setdefault(user["id"], {})
-            if prefs.get("daily_report") and mine.get("day") != today:
-                mine["day"] = today
-                since = self.day_start(now)
-                if local.weekday() == 0:
-                    since -= 2 * 86400  # Monday's report includes Sunday evening's trades
-                accounts = self.summary(state, user, since, now + 1)
-                if any(a["trades"] or a["open"] for a in accounts.values()):
-                    data = {"user": user["id"], "period": "day", "label": local.strftime("%a %b %d").replace(" 0", " "), "accounts": accounts}
+            # "daily" and "week" remember the last day reported on (not the day it was sent).
+            due = self.due(now, prefs["report_time"]) if prefs.get("daily_report") else None
+            if due and due[0].weekday() < 5 and mine.get("daily") != due[0].strftime("%Y-%m-%d"):
+                day, until = due
+                mine["daily"] = day.strftime("%Y-%m-%d")
+                # Monday's report includes the weekend (Sunday evening's open).
+                since = day.timestamp() - (2 * 86400 if day.weekday() == 0 else 0)
+                accounts = self.summary(state, user, since, until, LIST_TRADES)
+                if any(a["trades"] or a["open"] or a.get("cash") for a in accounts.values()):
+                    data = {"user": user["id"], "period": "day", "label": day.strftime("%a %b %d").replace(" 0", " "), "accounts": accounts}
                     ids.append(self.store.add("report", None, data, ts=now))
-            if prefs.get("weekly_report") and local.weekday() == 4 and mine.get("week") != today:
-                mine["week"] = today
-                since = self.week_start(now) - 2 * 86400  # from Sunday's open
-                accounts = self.summary(state, user, since, now + 1)
-                if any(a["trades"] or a["open"] for a in accounts.values()):
-                    start = self.local(self.week_start(now))
+            due = self.due(now, prefs["weekly_time"]) if prefs.get("weekly_report") else None
+            if due and due[0].weekday() == 4 and mine.get("week") != due[0].strftime("%Y-%m-%d"):
+                day, until = due
+                mine["week"] = day.strftime("%Y-%m-%d")
+                since = self.week_start(day.timestamp()) - 2 * 86400  # from Sunday's open
+                accounts = self.summary(state, user, since, until)
+                if any(a["trades"] or a["open"] or a.get("cash") for a in accounts.values()):
+                    start = self.local(self.week_start(day.timestamp()))
                     data = {"user": user["id"], "period": "week", "label": "Week of " + start.strftime("%b %d").replace(" 0", " "), "accounts": accounts}
                     ids.append(self.store.add("report", None, data, ts=now))
         return ids
