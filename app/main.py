@@ -20,6 +20,7 @@ from app.archive import Archive
 from app import auth, backup, export, network, tls
 from app.alerts import Alerts
 from app.friday import FridayCloseout
+from app.killswitch import Busy, KillSwitch
 from app.news import NewsFeed
 from app.notify import NotifyStore, Watcher, send_ntfy, send_telegram, link_telegram, TELEGRAM_TOKEN
 from app.book import build_state
@@ -589,6 +590,7 @@ def _full_state() -> dict:
 
 watcher = Watcher(notes_store, users, _full_state, DATA / "notify-seen.json")
 friday = FridayCloseout(DATA, _snapshots, notes_store, watcher)
+kill_switch = KillSwitch(DATA, _full_state, _snapshots)
 alerts = Alerts(notes_store, users, _full_state, DATA, push=lambda note_id: watcher.push(note_id), news_feed=news_feed)
 
 
@@ -740,6 +742,36 @@ def friday_keep(body: TicketsIn, request: Request) -> dict:
     user = _user(request)
     friday.keep_pending(lambda login: auth.allowed(user, login), body.tickets)
     return _friday_view(user)
+
+
+# --- kill switch ---------------------------------------------------------------------------------
+class KillIn(BaseModel):
+    mode: str
+    accounts: list[str]  # exactly the accounts named in the confirmation
+    confirmed: bool = False
+
+
+@app.get("/api/kill")
+def get_kill(request: Request) -> dict:
+    if not _user(request).get("admin"):
+        return {"can_use": False, "accounts": [], "report": None}
+    return {"can_use": True, "accounts": kill_switch.accounts(), "report": kill_switch.report()}
+
+
+@app.post("/api/kill")
+def press_kill(body: KillIn, request: Request) -> dict:
+    """You confirmed the kill switch on the page. It runs in the background; GET /api/kill has the report."""
+    user = _user(request)
+    if not user.get("admin"):
+        raise HTTPException(status_code=403, detail="Only an admin can use the kill switch")
+    if not body.confirmed:
+        raise HTTPException(status_code=400, detail="Confirm the kill switch first")
+    try:
+        return {"report": kill_switch.start(body.mode, body.accounts, user["name"])}
+    except Busy as error:
+        raise HTTPException(status_code=409, detail=str(error))
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error))
 
 
 @app.get("/api/state")

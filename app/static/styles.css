@@ -2931,3 +2931,32 @@ html[data-fx="off"] .help-pop { animation: none; }
   .glance, .glance.on { transition: none; }
   .editor.sheet, .sheet-shade, .cmd-card, .help-pop, .desk-clock i { animation: none; }
 }
+
+/* Kill switch */
+#kill-card[hidden] { display: none !important; }
+.kill-head { display: flex; gap: 12px 16px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+.kill-head h2, .kill-head .sub { margin: 0; }
+.kill-list { list-style: none; margin: 12px 0 0; padding: 0; }
+.kill-list li { display: flex; gap: 12px; align-items: center; justify-content: space-between; padding: 9px 0; border-top: 1px solid var(--line); }
+.kill-list span { display: flex; flex-direction: column; min-width: 0; }
+.kill-list small { color: var(--muted); font-size: 13px; }
+.kill-last { margin: 8px 0 0; }
+.kill-last .linkish { padding: 0; border: 0; background: none; min-height: 0; box-shadow: none; }
+#kill-card .danger-solid, .kill-dialog .danger-solid { min-height: 40px; padding: 8px 18px; border-radius: 999px; font-weight: 650; background: #b3261e; border-color: #b3261e; color: #fff; }
+.kill-dialog { width: min(520px, calc(100vw - 32px)); max-height: min(760px, calc(100dvh - 32px)); overflow-y: auto; padding: 22px; border: 1px solid var(--line); border-radius: 24px; background: var(--paper); color: var(--ink); }
+.kill-dialog::backdrop { background: rgba(0, 0, 0, 0.6); }
+.kill-dialog h2 { margin: 0 0 4px; }
+.kill-option { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: 100%; margin-top: 10px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 16px; background: var(--paper-2); color: var(--ink); text-align: left; white-space: normal; }
+.kill-option small { color: var(--muted); font-size: 13px; font-weight: 400; }
+.kill-option.close { border-color: color-mix(in srgb, var(--loss) 60%, var(--line)); }
+.kill-points { margin: 14px 0 0; padding-left: 18px; font-size: 14px; }
+.kill-points li { margin-bottom: 6px; }
+.kill-actions { display: flex; gap: 10px; justify-content: flex-end; flex-wrap: wrap; margin-top: 16px; }
+.kill-result { margin-top: 12px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 16px; }
+.kill-result.ok { border-color: color-mix(in srgb, var(--gain) 55%, var(--line)); }
+.kill-result.bad { border-color: var(--loss); }
+.kill-result h3 { display: flex; justify-content: space-between; gap: 10px; margin: 0 0 6px; font-size: 16px; }
+.kill-result h3 span { font-size: 13px; color: var(--muted); }
+.kill-result.bad h3 span, .kill-result li.bad { color: var(--loss); }
+.kill-result ul { margin: 0; padding-left: 18px; font-size: 14px; }
+.kill-result li small { display: block; color: var(--muted); overflow-wrap: anywhere; }
