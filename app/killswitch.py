@@ -4,6 +4,10 @@ Two options, for the accounts you confirm:
   pause  delete every pending order, then switch Algo Trading off;
   close  the same, and close every open position too.
 
+A third one undoes the pause:
+  resume  switch Algo Trading on again, only in the terminals where the kill switch switched it off. Deleted orders
+          and closed positions don't come back. Those terminals are remembered in data/kill-paused.json.
+
 It runs only when an admin confirms it on the page. Nothing here is on a timer, and a command that a terminal
 doesn't pick up within START_WAIT seconds is withdrawn, so it can't run later.
 
@@ -30,10 +34,12 @@ from app.procs import terminal_running
 from app.trading import close_position, remove_order
 
 log = logging.getLogger("journal.kill")
-MODES = ("pause", "close")
+MODES = ("pause", "close", "resume")
 COMMENT = "Journal kill switch"
 START_WAIT = 20  # seconds for a terminal to pick the command up; after that it is withdrawn
 FINISH_WAIT = 180  # seconds for it to finish once it has started
+RESUME_WAIT = 15  # the same for resume: it is quick, and it must not hold up a kill switch pressed after it
+SETTLED = 5  # seconds before a snapshot can be trusted to show what a run did
 FRESH = 30
 ROUNDS = 3  # times Algo Trading may go back on for something a bot slipped in
 PASSES = 3  # tries within one round
@@ -60,7 +66,7 @@ def _todo(mt5, close: bool) -> list[tuple[str, object]]:
 
 
 def run_kill(mt5, button, command: dict, pause=time.sleep) -> dict:
-    result = {"ok": False, "error": None, "paused": None, "pause_error": None, "items": [], "left": None}
+    result = {"ok": False, "error": None, "was_on": None, "paused": None, "pause_error": None, "items": [], "left": None}
     mode = command.get("mode")
     if mode not in MODES:
         return {**result, "error": f"Unknown option {mode!r}"}
@@ -68,6 +74,11 @@ def run_kill(mt5, button, command: dict, pause=time.sleep) -> dict:
     if account is None or int(account.login) != int(command["login"]) or str(account.server) != str(command["server"]):
         return {**result, "error": "This terminal is on another account now. Nothing was done here."}
 
+    if mode == "resume":
+        problem = button.set(True)
+        return {**result, "ok": problem is None, "paused": False if problem is None else None, "error": problem}
+
+    result["was_on"] = button.on()
     done: dict[tuple, dict] = {}
     try:
         if command.get("work"):
@@ -149,6 +160,7 @@ class KillSwitch:
     def __init__(self, data_dir: Path, state_fn, snapshots_fn, clock=time.time, start_wait=START_WAIT, finish_wait=FINISH_WAIT, running_fn=terminal_running):
         self.data_dir = data_dir
         self.last_path = data_dir / "kill-last.json"
+        self.paused_path = data_dir / "kill-paused.json"
         self.log_path = data_dir / "logs" / "kill.log"
         self.state_fn = state_fn
         self.snapshots_fn = snapshots_fn
@@ -158,6 +170,7 @@ class KillSwitch:
         self.running_fn = running_fn
         self._lock = threading.Lock()
         self._report = self._load()
+        self._paused = self._load_paused()  # terminal id -> {"key", "at"}: switched off by the kill switch
 
     # --- what the page shows ---------------------------------------------------------------------
     def accounts(self) -> list[dict]:
@@ -167,6 +180,7 @@ class KillSwitch:
         for account in state["accounts"]:
             key = account_key(account["login"], account["server"])
             terminals = self._terminals(key, snaps)
+            resumable = {terminal_id for terminal_id, _ in self._resumable(key, terminals)}
             first = terminals[0][1] if terminals else {}
             rows.append({
                 "key": key,
@@ -174,7 +188,7 @@ class KillSwitch:
                 "server": account["server"],
                 "name": account["name"],
                 "demo": account["demo"],
-                "terminals": [{"label": snap.get("label"), "algo": snap.get("algo")} for _, snap in terminals],
+                "terminals": [{"label": snap.get("label"), "algo": snap.get("algo"), "resume": terminal_id in resumable} for terminal_id, snap in terminals],
                 "positions": len(first.get("positions") or []) if terminals else None,
                 "orders": first.get("orders") if terminals else None,
                 "unreached": self._unreached(key, account["login"], state, snaps),
@@ -193,6 +207,21 @@ class KillSwitch:
             fresh = self.clock() - float(snap.get("updated_at") or 0) < FRESH
             if snap.get("connected") and fresh and account.get("login") and account_key(account["login"], account.get("server")) == key:
                 out.append((terminal_id, snap))
+        return out
+
+    def _resumable(self, key: str, terminals: list[tuple[str, dict]]) -> list[tuple[str, dict]]:
+        """The account's terminals that the kill switch switched off and that are still off."""
+        out = []
+        with self._lock:
+            for terminal_id, snap in terminals:
+                mark = self._paused.get(terminal_id)
+                if not mark or mark["key"] != key:
+                    continue
+                if snap.get("algo") and float(snap.get("updated_at") or 0) > mark["at"] + SETTLED:
+                    del self._paused[terminal_id]  # you switched it on yourself: from now on it is yours again
+                    self._write(self.paused_path, self._paused)
+                else:
+                    out.append((terminal_id, snap))
         return out
 
     def _unreached(self, key: str, login, state: dict, snaps: dict) -> list[str]:
@@ -216,6 +245,8 @@ class KillSwitch:
         keys = list(dict.fromkeys(keys))
         if not keys or any(key not in known for key in keys):
             raise ValueError("Choose an account")
+        if mode == "resume" and not all(any(t["resume"] for t in known[key]["terminals"]) for key in keys):
+            raise ValueError("There is nothing to resume: the kill switch didn't switch Algo Trading off there")
         report = {
             "id": secrets.token_hex(4), "at": self.clock(), "finished": None, "running": True, "mode": mode, "by": by,
             "accounts": [
@@ -229,7 +260,7 @@ class KillSwitch:
                 raise Busy("The kill switch is already running")
             self._report = report
             self._save()
-        self._log(f"{by} pressed the kill switch ({mode}) for {', '.join(keys)}")
+        self._log(f"{by} {'pressed Resume trading' if mode == 'resume' else f'pressed the kill switch ({mode})'} for {', '.join(keys)}")
         threading.Thread(target=self._run, args=(report,), name="journal-kill", daemon=True).start()
         return self.report()
 
@@ -246,7 +277,7 @@ class KillSwitch:
     def _account(self, row: dict, mode: str) -> None:
         result = {"ok": False, "terminals": [], "items": [], "left": None, "errors": []}
         try:
-            self._stop_account(row, mode, result)
+            (self._resume_account if mode == "resume" else self._stop_account)(row, mode, result)
         except Exception as error:  # noqa: BLE001
             log.exception("kill switch failed for %s", row["key"])
             result["errors"].append(f"Stopped by an error: {error}. Check MetaTrader.")
@@ -257,8 +288,35 @@ class KillSwitch:
         for item in result["items"]:
             what = "order" if item["kind"] == "order" else "position"
             self._log(f"{row['key']}: {what} {item.get('symbol')} #{item['ticket']} {'done' if item['ok'] else 'gone' if item.get('gone') else item['error']}")
-        paused = ", ".join(f"{t['label']}: {'Algo Trading off' if t['paused'] else 'NOT paused'}" for t in result["terminals"])
+        paused = ", ".join(f"{t['label']}: {'Algo Trading off' if t['paused'] else 'Algo Trading on' if mode == 'resume' and t['paused'] is False else 'NOT CONFIRMED'}" for t in result["terminals"])
         self._log(f"{row['key']}: {'done' if result['ok'] else 'NOT complete'}; {paused or 'no terminal'}; left {result['left']}" + (f"; {'; '.join(result['errors'])}" if result["errors"] else ""))
+
+    def _resume_account(self, row: dict, mode: str, result: dict) -> None:
+        terminals = self._resumable(row["key"], self._terminals(row["key"], self.snapshots_fn()))
+        if not terminals:
+            result["errors"].append("No connected MetaTrader to resume: nothing was done")
+            return
+        answers: dict[str, dict] = {}
+
+        def resume(terminal_id: str) -> None:
+            answers[terminal_id] = self._send(terminal_id, {"mode": mode, "login": row["login"], "server": row["server"]}, min(RESUME_WAIT, self.finish_wait))
+
+        threads = [threading.Thread(target=resume, args=(terminal_id,), daemon=True) for terminal_id, _ in terminals]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        for terminal_id, snap in terminals:
+            answer = answers.get(terminal_id) or {"error": "No answer"}
+            label = snap.get("label") or terminal_id
+            result["terminals"].append({"label": label, "paused": False if answer.get("ok") else None})
+            if answer.get("ok"):
+                with self._lock:
+                    self._paused.pop(terminal_id, None)
+                    self._write(self.paused_path, self._paused)
+            else:
+                result["errors"].append(f"{label}: {answer.get('error')}")
+        result["ok"] = not result["errors"]
 
     def _stop_account(self, row: dict, mode: str, result: dict) -> None:
         snaps = self.snapshots_fn()
@@ -271,7 +329,11 @@ class KillSwitch:
             return
         command = {"mode": mode, "login": row["login"], "server": row["server"]}
 
-        def record(label: str, answer: dict) -> bool:
+        def record(terminal_id: str, label: str, answer: dict) -> bool:
+            if answer.get("was_on") and answer.get("paused"):
+                with self._lock:
+                    self._paused[terminal_id] = {"key": row["key"], "at": self.clock()}
+                    self._write(self.paused_path, self._paused)
             result["terminals"].append({"label": label, "paused": bool(answer.get("paused"))})
             for problem in (answer.get("error"), answer.get("pause_error")):
                 if problem:
@@ -289,20 +351,20 @@ class KillSwitch:
             thread.start()
         for thread in threads:
             thread.join()
-        stopped = [record(label, answer or {"error": "No answer"}) for (_, label), answer in zip(terminals[1:], others)]
+        stopped = [record(terminal_id, label, answer or {"error": "No answer"}) for (terminal_id, label), answer in zip(terminals[1:], others)]
 
         # 2. One terminal does the work. If it never starts, another one of this account takes over.
         for terminal_id, label in terminals:
             answer = self._send(terminal_id, {**command, "work": True})
             result["terminals"] = [t for t in result["terminals"] if t["label"] != label]
-            stopped.append(record(label, answer))
+            stopped.append(record(terminal_id, label, answer))
             if answer.get("started", True):
                 result["items"] = answer.get("items") or []
                 result["left"] = answer.get("left")
                 break
         result["ok"] = all(stopped) and not unreached and result["left"] is not None
 
-    def _send(self, terminal_id: str, command: dict) -> dict:
+    def _send(self, terminal_id: str, command: dict, finish_wait: float | None = None) -> dict:
         folder = self.data_dir / "commands" / terminal_id
         folder.mkdir(parents=True, exist_ok=True)
         now = self.clock()
@@ -313,7 +375,7 @@ class KillSwitch:
         temp.replace(path)
         answer = path.with_suffix(".result")
         start_by = time.monotonic() + self.start_wait
-        finish_by = start_by + self.finish_wait
+        finish_by = start_by + (self.finish_wait if finish_wait is None else finish_wait)
         started = False
         while time.monotonic() < finish_by:
             if answer.exists():
@@ -349,14 +411,24 @@ class KillSwitch:
                     row.update(running=False, ok=False, errors=[*row.get("errors", []), "The Journal stopped during this. Check MetaTrader."])
         return report
 
-    def _save(self) -> None:
+    def _load_paused(self) -> dict:
         try:
-            self.last_path.parent.mkdir(parents=True, exist_ok=True)
-            temp = self.last_path.with_suffix(".tmp")
-            temp.write_text(json.dumps(self._report), encoding="utf-8")
-            temp.replace(self.last_path)
+            marks = json.loads(self.paused_path.read_text(encoding="utf-8"))
+            return {str(tid): {"key": str(mark["key"]), "at": float(mark["at"])} for tid, mark in marks.items()}
+        except (OSError, ValueError, AttributeError, KeyError, TypeError):
+            return {}
+
+    def _save(self) -> None:
+        self._write(self.last_path, self._report)
+
+    def _write(self, path: Path, data) -> None:
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            temp = path.with_suffix(".tmp")
+            temp.write_text(json.dumps(data), encoding="utf-8")
+            temp.replace(path)
         except OSError:
-            log.exception("the kill switch report could not be saved")
+            log.exception("%s could not be saved", path.name)
 
     def _log(self, text: str) -> None:
         try:

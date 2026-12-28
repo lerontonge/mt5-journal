@@ -201,6 +201,46 @@ def test_all_accounts(tmp_path):
     assert json.loads((tmp_path / "kill-last.json").read_text())["accounts"][1]["login"] == 1002
 
 
+def test_resume_only_what_the_kill_switch_stopped(tmp_path):
+    t1, t2, t3 = Terminal(), Terminal(algo=False), Terminal(account=B)
+    desk = Desk(tmp_path, {"t1": t1, "t2": t2, "t3": t3})
+    switch = desk.switch()
+    with pytest.raises(ValueError):
+        switch.start("resume", [KEY_A], "Test")  # nothing was stopped yet
+    switch.start("close", [KEY_A], "Test")
+    finish(switch)
+    switch = desk.switch()  # remembered across a restart of the Journal
+    assert {t["label"]: t["resume"] for t in switch.accounts()[0]["terminals"]} == {"t1": True, "t2": False}
+    sent = len(t1.sent)
+    switch.start("resume", [KEY_A], "Test")
+    row = finish(switch)["accounts"][0]
+    desk.stop.set()
+    assert row["ok"] and row["terminals"] == [{"label": "t1", "paused": False}]
+    assert t1.algo and not t2.algo and len(t1.sent) == sent and t3.presses == 0  # t2 was off before: it stays off
+    assert not any(t["resume"] for t in switch.accounts()[0]["terminals"])
+
+
+def test_a_second_press_keeps_the_way_back_and_your_own_press_ends_it(tmp_path):
+    t1 = Terminal()
+    desk = Desk(tmp_path, {"t1": t1})
+    switch = desk.switch()
+    for mode in ("pause", "close"):  # paused first, closed later
+        switch.start(mode, [KEY_A], "Test")
+        assert finish(switch)["accounts"][0]["ok"]
+    desk.stop.set()
+    assert switch.accounts()[0]["terminals"][0]["resume"]
+    t1.algo = True  # you press it in MetaTrader
+    switch._paused["t1"]["at"] -= 60
+    assert not switch.accounts()[0]["terminals"][0]["resume"]
+    t1.algo = False  # and off again: your choice, not the kill switch
+    assert not switch.accounts()[0]["terminals"][0]["resume"]
+
+
+def test_resume_leaves_another_account_alone():
+    mt5 = Terminal(account=B, algo=False)
+    assert not mt5.kill("resume")["ok"] and not mt5.algo and mt5.presses == 0
+
+
 def test_a_silent_terminal_can_not_act_later(tmp_path):
     desk = Desk(tmp_path, {})
     desk.terminals = {"t1": Terminal()}  # connected, but its worker never picks anything up
