@@ -63,7 +63,7 @@ function syncAppearance() {
 function setAppearance(theme, mode) {
   document.documentElement.dataset.theme = theme;
   document.documentElement.dataset.mode = theme === "amoled" ? "dark" : mode;
-  document.documentElement.dataset.font = savedFont() || defaultFont(theme);
+  document.documentElement.dataset.font = savedFont() || "system";
   localStorage.setItem("journal-theme", theme);
   localStorage.setItem("journal-mode", mode);
   dashStamp = "";
@@ -75,13 +75,12 @@ function setAppearance(theme, mode) {
 }
 // Font choice only restyles the page; the SVG charts inherit it, so nothing needs redrawing.
 const FONT_CHOICES = ["manrope", "jakarta", "plex", "grotesk", "sora", "inter", "system"];
-// Until a font is picked, Slate uses the PC's own Segoe UI (like the desktop widgets) and the other themes use Manrope.
+// Until a font is picked, every theme uses the device's own (Segoe UI on Windows, like the desktop widgets).
 function savedFont() {
   let font = null;
   try { font = localStorage.getItem("journal-font"); } catch (error) {}
   return FONT_CHOICES.includes(font) ? font : null;
 }
-function defaultFont(theme) { return theme === "slate" ? "system" : "manrope"; }
 function setFont(font) {
   if (!FONT_CHOICES.includes(font)) font = "manrope";
   document.documentElement.dataset.font = font;
@@ -849,7 +848,6 @@ function renderStars() {
       dirty = true;
       $("save-state").textContent = "Unsaved";
       renderStars();
-      if (rating === value) burstFrom($("stars").children[value - 1], 8 + value * 5);
     });
   });
 }
@@ -2417,7 +2415,7 @@ function renderSessionClocks() {
   const dateLine=$("session-date");
   if (dateLine) {
     dateLine.textContent=new Intl.DateTimeFormat(undefined,{weekday:"long",month:"long",day:"numeric"}).format(now);
-    dateLine.dataset.short=new Intl.DateTimeFormat(undefined,{weekday:"short",month:"short",day:"numeric"}).format(now); // Slate shows this one on phones
+    dateLine.dataset.short=new Intl.DateTimeFormat(undefined,{weekday:"short",month:"short",day:"numeric"}).format(now); // phones show this one
   }
   const labelOffset=window.matchMedia("(max-width: 800px)").matches?95:118;
   $("session-market-status").textContent=forexWeekend(now)?`Forex market · Weekend closure · reopens ${forexReopenText(now)}`:`${openCount} of ${SESSION_DEFS.length} markets open`;
@@ -6317,7 +6315,7 @@ function bindPullToRefresh() {
 
 // ---------------------------------------------------------------------------------------------
 // Effects: what moves, glows and pops when you hover, scroll, tap or do something.
-// Three levels (Settings > Appearance): full, calm (no tilt, particles or moving background) and off.
+// Three levels (Settings > Appearance): full, calm (no tilt or glow) and off.
 // They live here rather than in a file of their own because the server only serves the files it knows by name.
 // ---------------------------------------------------------------------------------------------
 const FX_LEVELS = ["full", "calm", "off"];
@@ -6330,7 +6328,6 @@ const FX_PANELS = ".session-panel, .risk-card, .dashboard, .review, .book, .watc
 function fxLevel() { return document.documentElement.dataset.fx || "full"; }
 function motionOn() { return MOTION && fxLevel() !== "off"; }
 function fullFx() { return fxLevel() === "full"; }
-function quietFx() { return document.documentElement.dataset.theme === "slate"; } // Slate keeps motion short: small fades, no confetti
 
 function setHtml(el, html) {
   if (el._html === html && el.childNodes.length) return;
@@ -6343,7 +6340,6 @@ function setEffects(level) {
   try { localStorage.setItem("journal-effects", level); } catch (error) {}
   syncEffects();
   placeNavBlob(false);
-  if (level === "full") burstFrom(document.querySelector('[data-fx-level="full"]'), 26);
 }
 function syncEffects() {
   document.querySelectorAll("[data-fx-level]").forEach((button) => {
@@ -6424,57 +6420,7 @@ function bindRipples() {
   document.addEventListener("scroll", () => document.querySelectorAll(".fx-ripple").forEach((el) => el.remove()), { capture: true, passive: true });
 }
 
-// ---- particles ----
-let bits = [];
-let bitsCanvas = null;
-let bitsAt = 0;
-function burst(x, y, count, power = 1) {
-  if (!fullFx() || quietFx() || document.hidden) return;
-  const colors = ["--brass", "--gain", "--open", "--growth", "--ink"].map(paint);
-  for (let i = 0; i < count; i += 1) {
-    const angle = Math.random() * Math.PI * 2, speed = (90 + Math.random() * 260) * power;
-    bits.push({ x, y, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed - 160 * power, size: 3 + Math.random() * 5, turn: Math.random() * 6, spin: (Math.random() - 0.5) * 14,
-      color: colors[i % colors.length], round: i % 3 === 0, life: 0, span: (0.6 + Math.random() * 0.5) * (0.6 + power * 0.5) });
-  }
-  if (bitsCanvas) return;
-  bitsCanvas = document.createElement("canvas");
-  bitsCanvas.className = "fx-canvas";
-  const scale = Math.min(2, devicePixelRatio || 1);
-  bitsCanvas.width = innerWidth * scale;
-  bitsCanvas.height = innerHeight * scale;
-  document.body.appendChild(bitsCanvas);
-  const pen = bitsCanvas.getContext("2d");
-  pen.scale(scale, scale);
-  bitsAt = performance.now();
-  const frame = (now) => {
-    const dt = Math.min(0.04, Math.max(0, (now - bitsAt) / 1000));
-    bitsAt = now;
-    pen.clearRect(0, 0, innerWidth, innerHeight);
-    bits = bits.filter((bit) => (bit.life += dt) < bit.span);
-    for (const bit of bits) {
-      bit.vy += 620 * dt; bit.vx *= 1 - 1.4 * dt;
-      bit.x += bit.vx * dt; bit.y += bit.vy * dt; bit.turn += bit.spin * dt;
-      pen.save();
-      pen.globalAlpha = Math.min(1, (1 - bit.life / bit.span) * 2);
-      pen.translate(bit.x, bit.y);
-      pen.rotate(bit.turn);
-      pen.fillStyle = bit.color;
-      if (bit.round) { pen.beginPath(); pen.arc(0, 0, bit.size / 2, 0, 7); pen.fill(); }
-      else pen.fillRect(-bit.size / 2, -bit.size / 4, bit.size, bit.size / 2);
-      pen.restore();
-    }
-    if (bits.length) requestAnimationFrame(frame);
-    else { bitsCanvas.remove(); bitsCanvas = null; }
-  };
-  requestAnimationFrame(frame);
-}
-function burstFrom(el, count, power) {
-  if (!el) return;
-  const box = el.getBoundingClientRect();
-  if (box.width) burst(box.left + box.width / 2, box.top + box.height / 2, count, power);
-}
-
-// ---- a trade closes while you're watching: a note, and confetti when it won ----
+// ---- a trade closes while you're watching: a note ----
 let closedSeen = null;
 function noticeClosedTrades() {
   const done = everything.trades.filter((trade) => trade.status === "closed" && trade.settled !== false);
@@ -6504,7 +6450,6 @@ function announceClosed(fresh, demo) {
     location.hash = "log";
   });
   setTimeout(leave, 6000);
-  if (net > 0 && !isHidden("trades")) requestAnimationFrame(() => burstFrom(toast, 90, 1.6));
 }
 function ringBell() {
   const icon = $("bell").querySelector("svg");
@@ -6552,12 +6497,11 @@ function armReveal(name) {
   document.querySelectorAll(".fx-wait").forEach((el) => el.classList.remove("fx-wait"));
   if (!page || !motionOn() || !("IntersectionObserver" in window)) return;
   revealer = new IntersectionObserver((entries) => {
-    entries.filter((entry) => entry.isIntersecting).forEach((entry, index) => {
+    entries.filter((entry) => entry.isIntersecting).forEach((entry) => {
       const el = entry.target;
       revealer.unobserve(el);
       el.classList.remove("fx-wait");
-      if (quietFx()) el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200, easing: "ease-out" });
-      else el.animate([{ opacity: 0, translate: "0 26px" }, { opacity: 1, translate: "0 0" }], { duration: 520, delay: Math.min(index, 8) * 45, easing: "cubic-bezier(0.2, 0.9, 0.3, 1)", fill: "backwards" });
+      el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200, easing: "ease-out" });
       el.querySelectorAll("[data-anim]").forEach((box) => { if (!box.closest(".fx-wait")) animateChart(box); });
     });
   }, { rootMargin: "0px 0px -6% 0px" });
@@ -6568,12 +6512,8 @@ function wave(items, step) {
   [...items].slice(0, 45).forEach((el, index) => el.animate([{ opacity: 0, translate: "0 10px" }, { opacity: 1, translate: "0 0" }], { duration: 320, delay: index * step, easing: "ease-out", fill: "backwards" }));
 }
 function waveCalendar(direction) {
-  if (!motionOn() || (quietFx() && !direction)) return;
-  $("calendar").querySelectorAll(".day, .wk-cell").forEach((el, index) => {
-    if (quietFx()) { el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 180, easing: "ease-out" }); return; }
-    const order = direction < 0 ? 40 - index : index;
-    el.animate([{ opacity: 0, transform: `translateX(${direction * 26}px) scale(0.86)` }, { opacity: 1, transform: "none" }], { duration: 340, delay: Math.max(0, order) * 9, easing: "cubic-bezier(0.2, 0.9, 0.3, 1.2)", fill: "backwards" });
-  });
+  if (!motionOn() || !direction) return;
+  $("calendar").querySelectorAll(".day, .wk-cell").forEach((el) => el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 180, easing: "ease-out" }));
 }
 function bindScroll() {
   let queued = false;
@@ -6705,29 +6645,8 @@ function bindTitle() {
     title.querySelectorAll(".ltr").forEach((el, index) => el.animate([{ translate: "0 0" }, { translate: "0 -9px", color: paint("--brass") }, { translate: "0 0" }], { duration: 460, delay: index * 28, easing: "ease-in-out" }));
   });
 }
-// ---- Sci-Fi's status strip: server, session and account pills that repeat what the page already works out ----
-function bindHud() {
-  const pill = (id, state_, text, title) => {
-    const el = $(id), label = el.querySelector("b");
-    if (el.dataset.state !== state_) el.dataset.state = state_;
-    if (label.textContent !== text) label.textContent = text;
-    if (el.title !== title) el.title = title;
-  };
-  const sync = () => {
-    const live = $("server-live"), status = $("status"), session = $("session-market-status").textContent;
-    pill("hud-server", live.dataset.state, $("server-live-text").textContent.replace(/^Server /, ""), live.title);
-    pill("hud-session", /^0 |Weekend/.test(session) ? "wait" : "live", session.replace(/^Forex market · /, "") || "—", "");
-    const text = status.textContent.trim();
-    const trouble = status.classList.contains("status-warn");
-    pill("hud-account", trouble ? "slow" : / live$/.test(text) ? "live" : "wait", text, status.title);
-  };
-  const watch = new MutationObserver(sync);
-  ["server-live", "status", "session-market-status"].forEach((id) => watch.observe($(id), { attributes: true, childList: true, characterData: true, subtree: true }));
-  sync();
-}
 function bindEffects() {
   bindTitle();
-  bindHud();
   bindHover();
   bindScroll();
   bindCalendarSwipe();
