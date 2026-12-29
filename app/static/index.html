@@ -264,7 +264,7 @@
     </script>
     <link
       rel="stylesheet"
-      href="/styles.css?v=78"
+      href="/styles.css?v=79"
     />
   </head>
   <body>
@@ -664,46 +664,6 @@
           class="metrics"
           aria-label="Account totals"
         ></section>
-        <section
-          id="risk-card"
-          class="risk-card"
-          aria-label="Risk today"
-          hidden
-        ></section>
-        <section
-          id="review-queue"
-          class="risk-card review-queue"
-          aria-label="Review queue"
-          hidden
-        ></section>
-        <section
-          id="day-card"
-          class="risk-card day-card"
-          aria-labelledby="day-title"
-        >
-          <div class="risk-head">
-            <h2 id="day-title">Day Journal</h2>
-            <span id="day-result" class="day-result"></span>
-            <div class="day-nav">
-              <button type="button" id="day-today" class="ghost" hidden>Today</button>
-              <button type="button" id="day-prev" class="ghost" aria-label="Previous day">‹</button>
-              <input type="date" id="day-date" aria-label="Day" />
-              <button type="button" id="day-next" class="ghost" aria-label="Next day">›</button>
-            </div>
-          </div>
-          <form id="day-form">
-            <label>Plan
-              <textarea id="day-plan" rows="4" maxlength="8000" placeholder="Levels, news to watch, what you will and won't trade."></textarea>
-            </label>
-            <label>Review
-              <textarea id="day-review" rows="4" maxlength="8000" placeholder="How the day went, and what to take into tomorrow."></textarea>
-            </label>
-            <div class="editor-actions">
-              <button type="submit">Save day</button>
-              <span id="day-state" class="save-state" role="status"></span>
-            </div>
-          </form>
-        </section>
         <section
           class="session-panel"
           aria-label="Forex trading sessions"
@@ -1131,6 +1091,14 @@
             data-eye-page="log"
           ></button>
         </div>
+        <div
+          class="jump-strip"
+          aria-label="Jump to"
+        >
+          <button type="button" id="jump-risk" data-jump="risk" hidden>Risk today</button>
+          <button type="button" id="jump-queue" data-jump="queue" hidden>Review queue</button>
+          <button type="button" data-jump="day">Day journal</button>
+        </div>
         <section
           id="kill-card"
           class="risk-card kill-card"
@@ -1421,6 +1389,46 @@
             </form>
           </aside>
         </div>
+        <section
+          id="risk-card"
+          class="risk-card"
+          aria-label="Risk today"
+          hidden
+        ></section>
+        <section
+          id="review-queue"
+          class="risk-card review-queue"
+          aria-label="Review queue"
+          hidden
+        ></section>
+        <section
+          id="day-card"
+          class="risk-card day-card"
+          aria-labelledby="day-title"
+        >
+          <div class="risk-head">
+            <h2 id="day-title">Day Journal</h2>
+            <span id="day-result" class="day-result"></span>
+            <div class="day-nav">
+              <button type="button" id="day-today" class="ghost" hidden>Today</button>
+              <button type="button" id="day-prev" class="ghost" aria-label="Previous day">‹</button>
+              <input type="date" id="day-date" aria-label="Day" />
+              <button type="button" id="day-next" class="ghost" aria-label="Next day">›</button>
+            </div>
+          </div>
+          <form id="day-form">
+            <label>Plan
+              <textarea id="day-plan" rows="4" maxlength="8000" placeholder="Levels, news to watch, what you will and won't trade."></textarea>
+            </label>
+            <label>Review
+              <textarea id="day-review" rows="4" maxlength="8000" placeholder="How the day went, and what to take into tomorrow."></textarea>
+            </label>
+            <div class="editor-actions">
+              <button type="submit">Save day</button>
+              <span id="day-state" class="save-state" role="status"></span>
+            </div>
+          </form>
+        </section>
       </div>
 
       <div
@@ -3313,6 +3321,6 @@
       <p><kbd>?</kbd> this help</p>
       <p><kbd>Esc</kbd> close</p>
     </div>
-    <script src="/app.js?v=87"></script>
+    <script src="/app.js?v=88"></script>
   </body>
 </html>

@@ -2137,7 +2137,7 @@ tr.selected td:last-child { border-top-right-radius: 12px; border-bottom-right-r
 .bell-item { border-radius: var(--m-r-l); }
 .bell-item.new { background: color-mix(in srgb, var(--m-primary) 9%, transparent); }
 
-/* --- Risk card (Overview) and its wavy progress bars ------------------------------------------------- */
+/* --- Risk card (Trades page) and its wavy progress bars ------------------------------------------------- */
 .risk-card {
   margin-top: 14px;
   padding: 16px 18px 18px;
@@ -3482,7 +3482,7 @@ button.shot { width: 100%; min-height: 0; aspect-ratio: 4 / 3; padding: 0; overf
 .writing h3 { margin: 8px 0 0; font-size: 14px; }
 .writing form[hidden] { display: none; }
 .writing .inline-form { justify-content: flex-start; }
-#day-card { scroll-margin-top: 72px; }
+#day-card, #risk-card, #review-queue, #page-log .layout { scroll-margin-top: 72px; }
 @media (max-width: 720px) {
   .sort-field { display: flex; }
   .c-in, .c-out, .c-hold, .c-pick { display: none; }

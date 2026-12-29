@@ -9,7 +9,6 @@ Nothing leaves your computer except the price lookups for your investments. Pass
 ### Dashboard
 - Equity up front with its last 30 days as money or a percentage (deposits and withdrawals excluded), and cards for balance, floating P/L, closed profit and open trades, with a switch for All accounts or a single account number.
 - **Server status** pill: online, slow or offline, the Journal's uptime, and how many terminals are live.
-- **Review Queue:** closed trades still missing a note, a tag or a rating, newest first. Tap one to open it, then *Next to review* saves it and opens the next. The counts below the list open all of them on Trades.
 - Month **calendar** of daily closed profit, with today outlined. Click a day to list its trades.
 - Daily profit bars, a cumulative profit line, and results by symbol.
 - **Review** for a day, last week, last month, 90 days, past year or any custom range: growth and drawdown chart, gain (deposits excluded), drawdown, profit factor and Myfxbook-style trade statistics.
@@ -28,7 +27,8 @@ Nothing leaves your computer except the price lookups for your investments. Pass
 - **Note templates:** buttons under the note add questions to answer. Write your own in Settings.
 - **Nothing typed gets lost:** notes save with Save or Ctrl+S, and by themselves when you pick another trade or leave the page. The newest 20 earlier versions are under *Earlier versions*.
 - **Select** adds tags, a rating, a setup or a mistake to many trades at once. Column headings sort the list, and filters and order are remembered on each device. *Copy link* gives an address that opens one trade.
-- **Day Journal** (Dashboard): a plan and a review for each day, private to each user. A dot in the calendar marks days that have one.
+- **Review Queue:** closed trades still missing a note, a tag or a rating, newest first. Tap one to open it, then *Next to review* saves it and opens the next. The counts under it show all of them in the trade list.
+- **Day Journal:** a plan and a review for each day, private to each user. A dot in the Dashboard calendar marks days that have one.
 - Press `?` for the keyboard shortcuts.
 
 ### Watchlist
@@ -96,7 +96,7 @@ Nothing leaves your computer except the price lookups for your investments. Pass
 - Set a **daily loss limit** (in the account's currency) and a **closed drawdown limit** (% below the balance's peak) per account in Settings → Risk Alerts (admins).
 - *Today* = trades closed since midnight on this PC + the open trades' current result. *Closed drawdown* = how far the balance is below its highest point, from closed trades only. Deposits and withdrawals don't count as gains or losses.
 - A warning at **80%** of a limit and another when it is **reached**, through the bell, pop-ups, ntfy and Telegram. The daily one comes at most once per level per day; the drawdown one again only after it has recovered below half the limit. Nothing is closed: these are alerts only.
-- A **Risk Today** card on Dashboard shows each account against its limits with wavy progress bars.
+- A **Risk Today** card on Trades, below the list, shows each account against its limits with wavy progress bars.
 
 ### Reports and news heads-up
 - **Daily report** (Monday–Friday), at midnight unless you choose another time. Before noon it covers the day before, from midnight to midnight; from noon on, the day so far. Monday's includes the weekend.
