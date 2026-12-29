@@ -810,6 +810,7 @@ def state(request: Request) -> Response:
     result = auth.filter_state(_full_state(), user)
     result["server"] = {"started_at": STARTED_AT, "pid": os.getpid()}
     result["notifications"] = notes_store.summary(user)
+    magics.label_trades(result["trades"], result["magic_names"])
     result["magic_names"] = magics.for_trades(result["magic_names"], result["trades"])
     result["choices"] = store.choices()
     return _state_reply(request, result)

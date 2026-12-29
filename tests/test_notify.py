@@ -185,3 +185,11 @@ def test_bot_name():
     assert name("TWP Robot — G.01") == name("TWP Robot") == "TWP Robot"
     assert name("Scrap A", 5) == "My EA"  # a name from Settings wins
     assert name("") == name("12") == "Bot 9" and name("Scrap A", 0) == "By hand"
+
+
+def test_label_trades_gives_a_magic_number_one_name_per_account():
+    from app.magics import label_trades
+    row = lambda login, magic, comment="": {"login": login, "server": "S", "magic": magic, "comment": comment}
+    trades = [row(1, 9, "TWP Robot"), row(1, 9), row(1, 9), row(2, 9), row(1, 7, "GR-A"), row(2, 8, "GR-B"), row(1, 5, "Scrap A"), row(1, 0, "GR-A")]
+    label_trades(trades, {"5": "My EA"})
+    assert [trade["bot"] for trade in trades] == ["TWP Robot"] * 3 + ["Bot 9", "HYDRA", "HYDRA", "My EA", "By hand"]
