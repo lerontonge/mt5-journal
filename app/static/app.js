@@ -108,7 +108,7 @@ const HIDE_LABELS = {
 };
 const PAGE_KEYS = {
   overview: ["balance", "pnl", "calendar", "charts", "review"],
-  log: ["trades"],
+  log: ["trades", "pnl"], // Risk Today and the Day Journal show closed profit
   insights: ["insights"],
   watchlist: ["watchlist"],
   portfolio: ["portfolio"],
@@ -683,7 +683,7 @@ function pageName() {
 function showPage(name) {
   const log = name === "log";
   if (!log && dirty) saveNote();
-  if (name !== "overview" && dayDirty) saveDay();
+  if (!log && dayDirty) saveDay();
   const settings = name === "settings";
   const insights = name === "insights";
   const watchlist = name === "watchlist";
@@ -708,6 +708,10 @@ function showPage(name) {
   });
   if (log) {
     loadKill(true);
+    loadRisk(false);
+    renderRiskCard();
+    renderReviewQueue();
+    renderDayCard();
     renderTable();
     renderEditor();
   }
@@ -5896,7 +5900,7 @@ function clearTradeFilters() {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Review queue (Dashboard): closed trades still missing a note, a tag or a rating, newest first.
+// Review queue (Trades page): closed trades still missing a note, a tag or a rating, newest first.
 // ---------------------------------------------------------------------------------------------
 const QUEUE_ROWS = 5;
 let queueOpen = false; // the open trade came from the queue, so its panel offers the next one
@@ -5911,6 +5915,7 @@ function renderReviewQueue() {
   const card = $("review-queue");
   const queue = reviewQueue();
   card.hidden = !accountTrades().some((trade) => trade.status === "closed");
+  $("jump-queue").hidden = card.hidden;
   if (card.hidden) { setHtml(card, ""); return; }
   const missing = (gap) => queue.filter((trade) => reviewGaps(trade).includes(gap)).length;
   const link = (gap, label) => (missing(gap) ? `<button type="button" class="chip" data-queue-gap="${gap}">${label} <b>${missing(gap)}</b></button>` : "");
@@ -5934,7 +5939,7 @@ async function nextInQueue() {
   }
   const queue = reviewQueue().filter((trade) => !now || trade.key !== now.key);
   const next = (now && queue.find((trade) => trade.close_time <= now.close_time)) || queue[0];
-  if (!next) { await closeSheet(); goPage("overview"); return; }
+  if (!next) { await closeSheet(); goTo("log", "#review-queue"); return; }
   goTrade(next, true);
   $("editor").scrollTop = 0;
 }
@@ -6369,7 +6374,7 @@ async function openDay(day) {
   return true;
 }
 async function goDay(day) {
-  if (await openDay(day)) goTo("overview", "#day-card");
+  if (await openDay(day)) goTo("log", "#day-card");
 }
 function shiftDay(by) {
   const [year, month, day] = dayOpen.split("-").map(Number);
@@ -6438,7 +6443,7 @@ function bindJournaling() {
   $("shot-dialog").addEventListener("keydown", (event) => event.stopPropagation()); // page shortcuts stay out of it
   $("shot-dialog").addEventListener("close", () => $("shot-full").removeAttribute("src"));
   document.addEventListener("paste", (event) => {
-    if (pageName() !== "log" || !selectedTrade()) return;
+    if (pageName() !== "log" || !selectedTrade() || event.target.closest("#day-card")) return;
     const files = [...((event.clipboardData && event.clipboardData.files) || [])].filter((file) => file.type.startsWith("image/"));
     if (!files.length || event.clipboardData.getData("text/plain")) return; // copied text can carry a picture of itself
     event.preventDefault();
@@ -6484,7 +6489,7 @@ function bindJournaling() {
   $("day-prev").addEventListener("click", () => shiftDay(-1));
   $("day-next").addEventListener("click", () => shiftDay(1));
   $("day-today").addEventListener("click", () => openDay(dayKey(Date.now() / 1000)));
-  $("day-result").addEventListener("click", (event) => { if (event.target.closest("[data-day-trades]")) goTrades({ day: dayOpen, status: "closed" }); });
+  $("day-result").addEventListener("click", (event) => { if (event.target.closest("[data-day-trades]")) { goTrades({ day: dayOpen, status: "closed" }); showList(); } });
   $("day-note-open").addEventListener("click", () => goDay(filters.day));
 
   // keys
@@ -6600,7 +6605,7 @@ function openExportMenu(open) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Risk: today's result and closed drawdown against the limits, on the Overview and in Settings.
+// Risk: today's result and closed drawdown against the limits, on the Trades page and in Settings.
 // ---------------------------------------------------------------------------------------------
 let riskState = null;
 let riskLoadedAt = 0;
@@ -6658,6 +6663,7 @@ function renderRiskCard() {
     .filter((row) => Boolean(row.demo) === (book === "demo") && (row.daily_loss || row.drawdown_pct))
     .filter((row) => filters.account === "all" || String(filters.account).split("@")[0] === String(row.login));
   card.hidden = !rows.length;
+  $("jump-risk").hidden = card.hidden;
   if (!rows.length) { setHtml(card, ""); return; }
   const worst = Math.max(...rows.map((row) => Math.max(row.daily_used || 0, row.drawdown_used || 0)));
   const head = worst >= 1 ? "Limit reached" : worst >= 0.8 ? "Close to a limit" : "Within limits";
@@ -6781,10 +6787,12 @@ function bindExtras() {
   });
   $("review-queue").addEventListener("click", (event) => {
     const gap = event.target.closest("[data-queue-gap]");
-    if (gap) return openQueueGap(gap.dataset.queueGap);
+    if (gap) { openQueueGap(gap.dataset.queueGap); showList(); return; }
     const row = event.target.closest("[data-queue-trade]");
     const trade = row && state.trades.find((item) => item.key === row.dataset.queueTrade);
-    if (trade) goTrade(trade, true);
+    if (!trade) return;
+    goTrade(trade, true);
+    if (!isPhone()) showList(); // on a phone the trade opens in a sheet over the queue
   });
   $("review-next").addEventListener("click", nextInQueue);
   $("bot-rows").addEventListener("submit", (event) => { event.preventDefault(); saveBotName(event.target); });
@@ -7347,7 +7355,7 @@ async function startJournal() {
   setInterval(poll, 3000);
   setInterval(renderServerLive, 5000);
   setInterval(renderGreeting, 60000);
-  setInterval(() => { if (!$("page-overview").hidden) loadRisk(false); if (!$("page-log").hidden) loadKill(false); }, 15000);
+  setInterval(() => { if (!$("page-log").hidden) { loadRisk(false); loadKill(false); } }, 15000);
   if (deviceNotifyOn() && "serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
 }
 
@@ -7375,6 +7383,8 @@ function goTo(page, selector) {
     if (motionOn()) el.animate([{ outline: `2px solid ${paint("--brass")}`, outlineOffset: "0px" }, { outline: "2px solid transparent", outlineOffset: "8px" }], { duration: 900, delay: 450, easing: "ease-out" });
   }, 60);
 }
+// The cards below the trade list lead back up to it.
+function showList() { goTo("log", "#page-log .layout"); }
 function goTrades({ day = "", status = "all", range = "", flags = [], tag = "" }) {
   clearTradeFilters();
   filters.day = day;
@@ -7390,6 +7400,8 @@ function goTrades({ day = "", status = "all", range = "", flags = [], tag = "" }
 function jumpTo(name) {
   if (name === "today") return goTrades({ day: dayKey(Date.now() / 1000) });
   if (name === "open") return goTrades({ status: "open" });
+  if (name === "day") return goTo("log", "#day-card"); // the day that is open, with anything unsaved
+  if (name === "risk" || name === "queue") return goTo("log", { risk: "#risk-card", queue: "#review-queue" }[name]);
   goTo("overview", { calendar: ".dashboard", review: ".review", sessions: ".session-panel" }[name]);
 }
 function goTrade(trade, fromQueue = false) {
@@ -7414,7 +7426,8 @@ const CMD_ITEMS = [
   { q: "sessions london new york tokyo", label: "Market sessions", hint: "", go: () => jumpTo("sessions") },
   { q: "notifications alerts bell", label: "Notification settings", hint: "", go: () => goTo("settings", "#settings-notify") },
   { q: "kill switch stop pause resume restart close all emergency", label: "Kill switch", hint: "", go: () => goTo("log", "#kill-card") },
-  { q: "review queue unreviewed no note tag rating", label: "Review queue", hint: "", go: () => goTo("overview", "#review-queue") },
+  { q: "review queue unreviewed no note tag rating", label: "Review queue", hint: "", go: () => goTo("log", "#review-queue") },
+  { q: "risk today daily loss closed drawdown", label: "Risk today", hint: "", go: () => goTo("log", "#risk-card") },
   { q: "day journal daily note plan review", label: "Day journal", hint: "", go: () => goDay(dayKey(Date.now() / 1000)) },
   { q: "setups mistakes lists template", label: "Setups, mistakes and template", hint: "", go: () => goTo("settings", "#set-writing") },
   { q: "bot names magic number ea expert", label: "Bot names", hint: "", go: () => goTo("settings", "#set-bots") },
