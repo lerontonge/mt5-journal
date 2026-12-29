@@ -125,13 +125,14 @@ def test_telegram_layout(tmp_path):
     import time; time.sleep(0.2)
     title, body = sent[0][2:]
     assert title == "🟢 XAUUSD closed +$5.00"
-    assert body.split("\n") == ["📋 Short 0.02 lot · 45m · Gold bot", "🛑 Stop loss", "💰 $105.00 (+5.00%) · Main"]
-    state["trades"] += [trade("1:2", 1, 3, now - 5), trade("1:3", 1, -4, now - 4, "EURUSD"), trade("1:4", 1, 2, now - 3)]
+    assert body.split("\n") == ["🤖 Gold bot", "📋 Short 0.02 lot · 45m", "🛑 Stop loss", "💰 $105.00 (+5.00%) · Main"]
+    scrap_a, scrap_b = ({"magic": magic, "comment": comment} for magic, comment in ((26111, "Scrap A"), (26112, "Scrap B")))
+    state["trades"] += [{**trade("1:2", 1, 3, now - 5), **scrap_a}, trade("1:3", 1, -4, now - 4, "EURUSD"), {**trade("1:4", 1, 2, now - 3), **scrap_b}]
     w.check()
     time.sleep(0.2)
     assert sent[1][2:] == (
         "🟢 3 trades closed +$1.00 · EURUSD, XAUUSD",
-        "🟢 XAUUSD +$5.00\n🔴 EURUSD -$4.00\n💰 $105.00 (+0.96%) · Main\n📅 Today +$6.00 · 4 trades",  # by symbol, not by trade
+        "🟢 Scraper Gold · XAUUSD +$5.00\n🔴 By hand · EURUSD -$4.00\n💰 $105.00 (+0.96%) · Main\n📅 Today +$6.00 · 4 trades",  # by bot, not by trade
     )
     assert store.for_user(users.get(admin["id"]))[0]["title"] == "3 trades closed +$1.00 · EURUSD, XAUUSD"  # the bell has no emoji
     assert store.for_user(users.get(admin["id"]))[0]["body"] == "Total balance $155.00"
@@ -175,3 +176,12 @@ def test_tiny_change_has_no_percentage():
     from app.notify import _percent
     assert _percent(-0.02, 1000) == "" and _percent(5, 0) == ""
     assert _percent(5, 100) == " (+5.00%)"
+
+
+def test_bot_name():
+    from app.magics import bot_name
+    name = lambda comment, magic=9: bot_name({"magic": magic, "comment": comment}, {"5": "My EA"})
+    assert name("Scrap D") == "Scraper Gold" and name("GR-SWB|ABC") == "HYDRA" and name("Spectrum_BTCUSD") == "Spectrum"
+    assert name("TWP Robot — G.01") == name("TWP Robot") == "TWP Robot"
+    assert name("Scrap A", 5) == "My EA"  # a name from Settings wins
+    assert name("") == name("12") == "Bot 9" and name("Scrap A", 0) == "By hand"

@@ -100,7 +100,7 @@ Nothing leaves your computer except the price lookups for your investments. Pass
 ### Reports and news heads-up
 - **Daily report** (Monday–Friday), at midnight unless you choose another time. Before noon it covers the day before, from midnight to midnight; from noon on, the day so far. Monday's includes the weekend.
 - **Weekly report** on Fridays, at its own time (6 PM unless you choose another).
-- Both give the result, trades and win rate, best and worst trade, bots vs manual, open trades and balance. On **Telegram** every message is a few short lines led by an emoji: reports show the result, best and worst trade, balance before and after, deposits, open trades and one line per account; closed-trade messages show the trade, how it ended, the balance and the day so far.
+- Both give the result, trades and win rate, best and worst trade, bots vs manual, open trades and balance. On **Telegram** every message is a few short lines led by an emoji: reports show the result, best and worst trade, balance before and after, deposits, open trades and one line per account; closed-trade messages show which bot it was (its name in Settings → Bot Names, or else the bot its order comment points to), the trade, how it ended, the balance and the day so far.
 - Brokers stamp trades with their own server time. The Journal measures each broker's difference from live prices (`data/broker-clock.json`) so a trade lands in the right day.
 - **News heads-up** 5 to 60 minutes before each high-impact release, for the currencies you pick (USD by default).
 - Each kind is switched on or off per user in Settings → Notifications, and goes wherever your notifications go (Telegram included).

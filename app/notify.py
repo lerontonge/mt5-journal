@@ -23,6 +23,7 @@ from app import tls
 from pathlib import Path
 
 from app.auth import allowed
+from app.magics import BY_HAND, bot_name
 
 log = logging.getLogger("journal.notify")
 
@@ -46,7 +47,7 @@ EXTRA_DEFAULTS = {
 NEWS_CURRENCIES = ("USD", "EUR", "GBP", "JPY", "CNY", "CAD", "AUD", "NZD", "CHF")
 OLD_REPORT_TIME = "18:00"  # the default when both reports shared one time
 TELEGRAM_LIMIT = 4096  # characters in one message
-MESSAGE_SYMBOLS = 6  # symbols listed when several trades close together
+MESSAGE_LINES = 6  # lines (one per bot and symbol) when several trades close together
 TIME_TEXT = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 
 
@@ -289,7 +290,6 @@ def _num(value) -> float:
 
 def trade_item(trade: dict, names: dict | None = None) -> dict:
     """What a notification keeps of a closed trade. `names` are the bots' names by magic number."""
-    magic = int(_num(trade.get("magic")))
     opened, closed = _num(trade.get("open_time")), _num(trade.get("close_time"))
     return {
         "key": trade.get("key"),
@@ -302,7 +302,7 @@ def trade_item(trade: dict, names: dict | None = None) -> dict:
         "close_price": trade.get("close_price"),
         "held": closed - opened if opened and closed >= opened else None,
         "r": trade.get("r"),
-        "bot": str((names or {}).get(str(magic)) or "") if magic else "",
+        "bot": bot_name(trade, names),
     }
 
 
@@ -328,14 +328,13 @@ def _mark(value: float) -> str:
 
 
 def _trade_facts(trade: dict) -> str:
-    """Side and size, time held, result in R, bot: whatever is known, on one line."""
+    """Side and size, time held, result in R: whatever is known, on one line."""
     size = f"{_num(trade.get('volume')):g} lot" if trade.get("volume") else ""
     parts = [" ".join(part for part in (str(trade.get("side") or "").capitalize(), size) if part)]
     if trade.get("held") is not None:
         parts.append(_held(trade["held"]))
     if trade.get("r") is not None:
         parts.append(f"{_num(trade['r']):+.2f}R")
-    parts.append(trade.get("bot") or "")
     return " · ".join(part for part in parts if part)
 
 
@@ -471,6 +470,9 @@ def _closed_detail(data: dict, user: dict, login, currency: str, total: str) -> 
     trades = data.get("trades") or []
     lines = []
     if len(trades) == 1:
+        bot = trades[0].get("bot")
+        if bot:
+            lines.append(f"{'✋' if bot == BY_HAND else '🤖'} {bot}")
         facts = _trade_facts(trades[0])
         if facts:
             lines.append(f"📋 {facts}")
@@ -478,15 +480,14 @@ def _closed_detail(data: dict, user: dict, login, currency: str, total: str) -> 
         if ending in EXIT_MARKS:
             lines.append(f"{EXIT_MARKS[ending]} {ending.capitalize()}")
     else:
-        symbols: dict[str, float] = {}
+        groups: dict[str, float] = {}
         for trade in trades:
-            symbol = trade.get("symbol") or "?"
-            symbols[symbol] = round(symbols.get(symbol, 0) + _num(trade.get("net")), 2)
-        if len(symbols) > 1:
-            rows = sorted(symbols.items(), key=lambda item: -abs(item[1]))
-            lines += [f"{_mark(net)} {symbol} {money(net, currency)}" for symbol, net in rows[:MESSAGE_SYMBOLS]]
-            if len(rows) > MESSAGE_SYMBOLS:
-                lines.append(f"and {_plural(len(rows) - MESSAGE_SYMBOLS, 'more symbol')}")
+            group = " · ".join(part for part in (trade.get("bot"), trade.get("symbol") or "?") if part)
+            groups[group] = round(groups.get(group, 0) + _num(trade.get("net")), 2)
+        rows = sorted(groups.items(), key=lambda item: -abs(item[1]))
+        lines += [f"{_mark(net)} {group} {money(net, currency)}" for group, net in rows[:MESSAGE_LINES]]
+        if len(rows) > MESSAGE_LINES:
+            lines.append(f"and {len(rows) - MESSAGE_LINES} more")
     balances = {key: row for key, row in (data.get("balances") or {}).items() if allowed(user, key)}
     account = balances.get(str(login))
     if account:

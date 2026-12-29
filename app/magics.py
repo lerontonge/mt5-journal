@@ -9,6 +9,9 @@ from pathlib import Path
 
 MAGIC = re.compile(r"^-?[1-9]\d{0,19}$")
 MAX_NAME = 40
+BY_HAND = "By hand"
+# Bots that use many magic numbers (one per engine, strategy or market) but always sign their orders the same way.
+SIGNATURES = ((re.compile(r"Scrap\b"), "Scraper Gold"), (re.compile(r"GR-"), "HYDRA"), (re.compile(r"Spectrum(?![a-z])"), "Spectrum"))
 
 
 class MagicStore:
@@ -42,3 +45,18 @@ def for_trades(names: dict[str, str], trades: list[dict]) -> dict[str, str]:
     """Only the names of bots that placed one of these trades (a user sees the bots on their own accounts)."""
     used = {str(trade.get("magic") or 0) for trade in trades}
     return {magic: name for magic, name in names.items() if magic in used}
+
+
+def bot_name(trade: dict, names: dict[str, str] | None = None) -> str:
+    """Who placed this trade: the name given to its magic number, else the bot its order comment points to."""
+    magic = str(trade.get("magic") or 0)
+    if magic == "0":
+        return BY_HAND
+    if (names or {}).get(magic):
+        return names[magic]
+    comment = str(trade.get("comment") or "").strip()
+    for signature, name in SIGNATURES:
+        if signature.match(comment):
+            return name
+    start = re.split(r"[|_\[#:]|\s[-\u2013\u2014]\s", comment)[0].strip()  # "TWP Robot \u2014 G.01" is TWP Robot
+    return start[:MAX_NAME] if re.search(r"[^\W\d]{2}", start) else f"Bot {magic}"
