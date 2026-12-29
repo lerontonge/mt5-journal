@@ -2536,10 +2536,11 @@ function renderInsights() {
   paintChart($("weekday-insight"), insightBarChart(weekdays.filter((row, i) => (i !== 0 && i !== 6) || row.count)));
   paintChart($("session-insight"), insightBarChart(sessions));
   paintChart($("time-insight"), insightBarChart(buckets));
+  renderBotInsight(closed);
   renderMoreInsights(closed);
   renderRInsights(closed);
   renderTagInsights(closed);
-  ["r", "side", "hold", "streak", "lot", "edge", "pace", "cost", "extreme", "tag", "rating"].forEach((name) => settle($(`${name}-insight`)));
+  ["bot", "r", "side", "hold", "streak", "lot", "edge", "pace", "cost", "extreme", "tag", "rating"].forEach((name) => settle($(`${name}-insight`)));
 }
 
 // ---- more insights: all from closed trades of the selected account ----
@@ -2571,6 +2572,49 @@ function insDuration(seconds) {
   return `${(seconds / 86400).toFixed(1)}d`;
 }
 function insNone(what) { return `No ${what} ${insightPeriod === "all" ? "yet" : "in this period"}.`; }
+// Money added up per currency, because accounts can differ (US dollars and US cents, for example).
+function insNetCell(trades) {
+  const sums = new Map();
+  for (const trade of trades) {
+    const code = String(trade.currency || "USD").toUpperCase();
+    sums.set(code, (sums.get(code) || 0) + insNet(trade));
+  }
+  const mixed = baseCurrency() === null;
+  return [...sums.entries()].map(([code, net]) => {
+    const value = Math.round(net * 100) / 100;
+    return `<span class="bot-net ${tone(value)}">${amount("insights", value, code)}${mixed ? ` ${esc(shownCurrency(code))}` : ""}</span>`;
+  }).join("");
+}
+// Each bot's total, and under it the same per account. The server names the bot (`trade.bot`); manual trades come last.
+function renderBotInsight(closed) {
+  const box = $("bot-insight");
+  if (!closed.length) { insEmpty("bot-insight"); return; }
+  const groupBy = (trades, keyOf) => {
+    const groups = new Map();
+    for (const trade of trades) {
+      const key = keyOf(trade);
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(trade);
+    }
+    return [...groups.values()];
+  };
+  const rank = (trades) => trades.reduce((sum, trade) => sum + insNet(trade) * (String(trade.currency).toUpperCase() === "USC" ? 0.01 : 1), 0);
+  const byNet = (a, b) => rank(b) - rank(a);
+  const cells = (trades) => `<td>${trades.length}</td><td>${insPct(insGroup("", trades).winRate)}</td><td>${insNetCell(trades)}</td>`;
+  const bots = groupBy(closed, (trade) => (isBotTrade(trade) ? `bot ${trade.bot || trade.magic}` : "manual"))
+    .sort((a, b) => isBotTrade(b[0]) - isBotTrade(a[0]) || byNet(a, b));
+  const rows = bots.map((trades) => {
+    const magics = isBotTrade(trades[0]) ? [...new Set(trades.map((trade) => String(trade.magic)))] : [];
+    const numbers = magics.length ? `<small>Magic ${esc(magics.slice(0, 3).join(", "))}${magics.length > 3 ? ` and ${magics.length - 3} more` : ""}</small>` : "";
+    const accounts = groupBy(trades, accountKey).sort(byNet).map((list) => {
+      const name = String(list[0].account || list[0].login), login = String(list[0].login);
+      return `<tr class="bot-account"><td>${esc(name)}${name === login ? "" : `<small>${esc(login)}</small>`}</td>${cells(list)}</tr>`;
+    }).join("");
+    return `<tbody><tr class="bot-total"><td>${esc(magics.length ? trades[0].bot || magics[0] : "Manual")}${numbers}</td>${cells(trades)}</tr>${accounts}</tbody>`;
+  }).join("");
+  box.innerHTML = `<div class="ins-scroll"><table class="ins-table bot-table"><thead><tr><th>Bot / account</th><th>Trades</th><th>Win rate</th><th>Net</th></tr></thead>${rows}
+    <tfoot><tr class="bot-total"><td>Total</td>${cells(closed)}</tr></tfoot></table></div>`;
+}
 function insEmpty(id) { $(id).innerHTML = `<p class="sub">${insNone("closed trades")}</p>`; }
 
 // ---- the period Insights covers ----
@@ -7417,6 +7461,7 @@ const CMD_ITEMS = [
   { q: "watchlist prices symbols", label: "Watchlist", hint: "3", go: () => goPage("watchlist") },
   { q: "portfolio investments net worth", label: "Portfolio", hint: "4", go: () => goPage("portfolio") },
   { q: "insights stats edge", label: "Insights", hint: "5", go: () => goPage("insights") },
+  { q: "profit loss by bot account ea expert", label: "Profit / loss by bot", hint: "", go: () => goTo("insights", "#bot-card") },
   { q: "news calendar headlines", label: "News", hint: "6", go: () => goPage("news") },
   { q: "settings appearance theme", label: "Settings", hint: "", go: () => goPage("settings") },
   { q: "today trades closed", label: "Today’s trades", hint: "", go: () => jumpTo("today") },

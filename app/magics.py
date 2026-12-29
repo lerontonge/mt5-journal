@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import sqlite3
 import threading
+from collections import Counter
 from pathlib import Path
 
 MAGIC = re.compile(r"^-?[1-9]\d{0,19}$")
@@ -60,3 +61,21 @@ def bot_name(trade: dict, names: dict[str, str] | None = None) -> str:
             return name
     start = re.split(r"[|_\[#:]|\s[-\u2013\u2014]\s", comment)[0].strip()  # "TWP Robot \u2014 G.01" is TWP Robot
     return start[:MAX_NAME] if re.search(r"[^\W\d]{2}", start) else f"Bot {magic}"
+
+
+def label_trades(trades: list[dict], names: dict[str, str]) -> None:
+    """Put the bot's name on each trade as `bot`, so profit can be added up per bot.
+
+    Order comments can differ between trades of one bot, or be missing. So on each account a magic number gets one
+    name: the one most of its trades point to, and "Bot 123" only when none of them says more.
+    """
+    found: dict[tuple, Counter] = {}
+    for trade in trades:
+        key = (trade.get("login"), trade.get("server"), str(trade.get("magic") or 0))
+        found.setdefault(key, Counter())[bot_name(trade, names)] += 1
+    chosen = {}
+    for key, counts in found.items():
+        unnamed = f"Bot {key[2]}"
+        chosen[key] = min(counts, key=lambda name: (name == unnamed, -counts[name], name))
+    for trade in trades:
+        trade["bot"] = chosen[(trade.get("login"), trade.get("server"), str(trade.get("magic") or 0))]

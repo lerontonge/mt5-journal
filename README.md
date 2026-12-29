@@ -47,6 +47,7 @@ Nothing leaves your computer except the price lookups for your investments. Pass
 
 ### Insights
 - Covers **all time, a day, last week, last month, 90 days, the past year or custom dates**. Every card follows the period.
+- **Profit / Loss by Bot:** each bot's total, and under it the result on each account. A bot goes by its name in Settings → Bot Names, or else the bot its order comments point to, so one that uses several magic numbers is added up as one. Manual trades have their own row.
 - **Risk and R-multiples:** average and total R, average win and loss in R, average initial risk, how results spread from below −1R to above 2R, and R by symbol and by bot.
 - Profit by weekday, trading session and time of day.
 - Long vs short, overall and per symbol.

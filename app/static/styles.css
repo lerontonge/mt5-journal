@@ -1257,6 +1257,11 @@ button.link-btn:hover { filter: none; }
 .ins-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
 .ins-scroll .ins-table { margin-top: 0; }
 .ins-edge td:first-child { font-weight: 600; }
+.bot-table .bot-total td { font-weight: 600; }
+.bot-table .bot-total small { font-weight: 400; }
+.bot-table .bot-account td { border-top: 0; padding-top: 3px; color: var(--muted); }
+.bot-table .bot-account td:first-child { padding-left: 16px; }
+.bot-table .bot-net { display: block; }
 .ins-extremes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
 .ins-trade { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 10px; align-items: center; width: 100%; margin: 0 0 6px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); color: var(--ink); text-align: left; font-weight: 500; }
 .ins-trade:hover { border-color: var(--brass); filter: none; }
