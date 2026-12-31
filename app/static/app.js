@@ -6694,7 +6694,7 @@ function riskLines(row) {
     const level = riskLevel(row.drawdown_used);
     out.push(`<div class="risk-line ${level}">
       <div class="risk-label"><span>Closed drawdown</span><strong class="${row.drawdown > 0 ? "loss" : ""}">${row.drawdown.toFixed(1)}%</strong><small>of ${row.drawdown_pct}% limit</small></div>
-      <div class="risk-high">Highest midnight balance ${esc(amount("balance", row.peak, row.currency))}</div>
+      <div class="risk-high">Balance at midnight ${esc(amount("balance", row.midnight, row.currency))}</div>
       ${wavyBar(row.drawdown_used, level)}
     </div>`);
   }
@@ -6728,7 +6728,7 @@ function renderRiskSettings() {
   if (box.contains(document.activeElement) && document.activeElement.tagName === "INPUT") return; // don't wipe what is being typed
   const edit = riskState.can_edit;
   box.innerHTML = rows.map((row) => `<form class="risk-row" data-risk-login="${esc(row.login)}">
-    <div class="risk-row-head"><b>${esc(row.login)}</b>${row.demo ? `<em class="demo-tag">Demo</em>` : ""}${row.name ? `<span>${esc(row.name)}</span>` : ""}<small>Today ${esc(amount("pnl", row.today, row.currency))} · closed drawdown ${row.drawdown.toFixed(1)}% · highest midnight balance ${esc(amount("balance", row.peak, row.currency))}</small></div>
+    <div class="risk-row-head"><b>${esc(row.login)}</b>${row.demo ? `<em class="demo-tag">Demo</em>` : ""}${row.name ? `<span>${esc(row.name)}</span>` : ""}<small>Today ${esc(amount("pnl", row.today, row.currency))} · closed drawdown ${row.drawdown.toFixed(1)}% · balance at midnight ${esc(amount("balance", row.midnight, row.currency))}</small></div>
     <label>Daily loss limit (${esc(row.currency)})<input name="daily_loss" type="number" inputmode="decimal" min="0" step="any" placeholder="Off" value="${row.daily_loss == null ? "" : esc(row.daily_loss)}" ${edit ? "" : "disabled"}/></label>
     <label>Closed drawdown limit (%)<input name="drawdown_pct" type="number" inputmode="decimal" min="0" max="100" step="any" placeholder="Off" value="${row.drawdown_pct == null ? "" : esc(row.drawdown_pct)}" ${edit ? "" : "disabled"}/></label>
     ${edit ? `<button type="submit" class="btn filled">Save</button>` : ""}

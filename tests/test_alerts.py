@@ -110,7 +110,7 @@ def test_drawdown_counts_closed_trades_and_rearms_after_recovery(world):
     assert len(close(-420)) == 1  # 8.4% of the 5,000 at midnight
     assert titles(world, "bob")[0] == "Drawdown warning on 2 Prop: 8.4% (limit 10%)"
     user = world["users"].get(world["bob"]["id"])
-    assert world["store"].for_user(user)[0]["body"] == "Closed trades -$420.00 from the highest midnight balance · Balance $4,580.00"
+    assert world["store"].for_user(user)[0]["body"] == "Closed trades -$420.00 since midnight · Balance $4,580.00"
     assert len(close(-100)) == 1  # 10.4%: hit
     assert close(220) == []  # 6%: still above half the limit, nothing
     assert close(-200) == []  # not re-armed yet
@@ -119,53 +119,51 @@ def test_drawdown_counts_closed_trades_and_rearms_after_recovery(world):
 
 
 @pytest.mark.parametrize(
-    "deals, percent, peak",
+    "deals, percent, midnight",
     [
-        ([], 0, 1_000),  # no history: today's balance is the peak
-        ([deal(1, 1_000, 2), deal(2, 1_000), deal(3, -500)], 25, 2_000),
-        ([deal(3, -500), deal(1, 1_000, 2), deal(2, 1_000)], 25, 2_000),  # any order
-        ([deal(1, 1_000, 2), deal(2, -100), deal(3, 1_000, 2)], 5, 2_000),  # a deposit is not a recovery
-        ([deal(1, 1_000, 2), deal(2, -100), deal(3, -450, 2)], 10, 500),  # a withdrawal is not a loss
-        ([deal(1, 1_000, 2), deal(2, -100), deal(3, -900, 2)], 0, 0),  # emptied
-        ([deal(1, 1_000, 2), deal(2, -1_000), deal(3, 500, 2), deal(4, -50)], 10, 500),  # lost it all, then started again
-        ([deal(1, 1_000, 2), deal(2, 500, 3)], 0, 1_000),  # broker credit is not balance
-        ([deal(1, 1_000, 2), deal(2, -100, 2, "Tax")], 10, 1_000),  # tax is a cost
+        ([], 0, 1_000),  # no history: today's balance
+        ([deal(1, 2_000, 2), deal(2, -1_000)], 0, 1_000),  # losses before midnight do not count
+        ([deal(1, 1_000, 2), deal(12, 1_000), deal(13, -1_200)], 20, 1_000),  # from midnight, not from the day's high
+        ([deal(13, -1_200), deal(1, 1_000, 2), deal(12, 1_000)], 20, 1_000),  # any order
+        ([deal(1, 1_000, 2), deal(10, -100)], 10, 1_000),  # at midnight exactly
+        ([deal(1, 1_000, 2), deal(12, -100), deal(13, 1_000, 2)], 5, 2_000),  # a deposit is not a recovery
+        ([deal(1, 1_000, 2), deal(12, -100), deal(13, -450, 2)], 10, 500),  # a withdrawal is not a loss
+        ([deal(1, 1_000, 2), deal(12, -100), deal(13, -900, 2)], 0, 0),  # emptied
+        ([deal(1, 1_000, 2), deal(12, -1_000), deal(13, 500, 2), deal(14, -50)], 10, 500),  # lost it all, then started again
+        ([deal(1, 1_000, 2), deal(12, 500, 3)], 0, 1_000),  # broker credit is not balance
+        ([deal(1, 1_000, 2), deal(12, -100, 2, "Tax")], 10, 1_000),  # tax is a cost
     ],
 )
-def test_closed_drawdown(deals, percent, peak):
+def test_closed_drawdown(deals, percent, midnight):
     balance = sum(d["profit"] for d in deals if d["type"] != 3) if deals else 1_000
-    assert closed_drawdown(balance, deals, lambda ts: ts, 99) == pytest.approx((percent, peak))  # each deal on its own day
+    assert closed_drawdown(balance, deals, 10) == pytest.approx((percent, midnight))
 
 
-def test_the_peak_is_the_balance_at_midnight(world):
+def test_drawdown_starts_from_zero_at_midnight(world):
     a, state, now = world["alerts"], world["state"], world["now"]
-    deals = [
-        deal(at(2026, 12, 14, 9), 1_000, 2),
-        deal(at(2026, 12, 15, 9), 500),  # 1,500 during the day...
-        deal(at(2026, 12, 15, 15), -300),  # ...but 1,200 at midnight
-        deal(at(2026, 12, 16, 9), 200),  # 1,400 today does not count yet
-        deal(at(2026, 12, 16, 9, 30), -320),
-    ]
+    a.limits.set(1, None, 10)
+    deals = [deal(at(2026, 12, 15, 9), 1_000, 2), deal(at(2026, 12, 16, 9), -100)]
     a.deals = lambda login: deals if login == 1 else []
-    state["accounts"][0].update(balance=1_080.0, equity=1_080.0)
+    state["accounts"][0].update(balance=900.0, equity=900.0)
 
     def drawdown():
         row = a.risk_rows(state, now[0])[0]
-        return row["drawdown"], row["peak"]
+        return row["drawdown"], row["midnight"]
 
-    assert drawdown() == (10.0, 1_200.0)
-    deals.append(deal(at(2026, 12, 16, 9, 45), 420))
-    state["accounts"][0].update(balance=1_500.0, equity=1_500.0)
-    assert drawdown() == (0.0, 1_200.0)  # above it, but the day is not over
-    now[0] = at(2026, 12, 17, 0, 1)
-    assert drawdown() == (0.0, 1_500.0)  # midnight passed
-    # a broker whose clock is 2 hours ahead: 1:30 AM on its clock on the 17th is still the 16th here
+    assert drawdown() == (10.0, 1_000.0)
+    assert len(a.check()) == 1 and a.check() == []
+    now[0] = at(2026, 12, 17, 0, 0)
+    assert drawdown() == (0.0, 900.0)
+    # a new day's alert comes even if the journal never saw the figure at zero
     now[0] = at(2026, 12, 17, 9)
-    deals.append(deal(at(2026, 12, 17, 1, 30), 100))
-    state["accounts"][0].update(balance=1_600.0, equity=1_600.0)
-    assert drawdown() == (0.0, 1_500.0)
+    deals.append(deal(at(2026, 12, 17, 8), -90))
+    state["accounts"][0].update(balance=810.0, equity=810.0)
+    assert len(a.check()) == 1
+    # a broker whose clock is 2 hours ahead: 1:30 AM there on the 17th is still the 16th here
+    deals[-1]["time"] = at(2026, 12, 17, 1, 30)
+    assert drawdown() == (10.0, 900.0)
     a.offsets = lambda: {"1": 7200}
-    assert drawdown() == (0.0, 1_600.0)
+    assert drawdown() == (0.0, 810.0)
 
 
 def test_old_figures_of_a_closed_terminal_say_nothing(world):

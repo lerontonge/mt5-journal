@@ -367,7 +367,10 @@ def _render_risk(data: dict) -> tuple[str, str]:
     if data.get("what") == "drawdown":
         dd, limit = float(data.get("value") or 0), float(data.get("limit") or 0)
         title = f"{'Drawdown limit hit' if hit else 'Drawdown warning'} on {who}: {dd:.1f}% (limit {limit:g}%)"
-        if data.get("peak") is not None:
+        if data.get("midnight") is not None:
+            balance, midnight = float(data.get("balance") or 0), float(data["midnight"])
+            return title, f"Closed trades {money(round(balance - midnight, 2), currency)} since midnight · Balance {balance_text(balance, currency)}"
+        if data.get("peak") is not None:  # an alert from before 2027, when the limit was on the highest balance
             balance, peak = float(data.get("balance") or 0), float(data["peak"])
             return title, f"Closed trades {money(round(balance - peak, 2), currency)} from the highest midnight balance · Balance {balance_text(balance, currency)}"
         # an alert from before Dec 2026, when the limit was on open trades

@@ -93,9 +93,9 @@ Nothing leaves your computer except the price lookups for your investments. Pass
 - **Telegram** messages from your own bot: create one with @BotFather, paste its token in Settings → Notifications, press Start in the bot, then Connect. The token stays on this PC.
 
 ### Risk alerts
-- Set a **daily loss limit** (in the account's currency) and a **closed drawdown limit** (% below the highest midnight balance) per account in Settings → Risk Alerts (admins).
-- *Today* = trades closed since midnight on this PC + the open trades' current result. *Closed drawdown* = how far the balance is below the highest balance it had at midnight (this PC's clock), from closed trades only; a high reached and lost again within one day doesn't count. Deposits and withdrawals don't count as gains or losses.
-- A warning at **80%** of a limit and another when it is **reached**, through the bell, pop-ups, ntfy and Telegram. The daily one comes at most once per level per day; the drawdown one again only after it has recovered below half the limit. Nothing is closed: these are alerts only.
+- Set a **daily loss limit** (in the account's currency) and a **closed drawdown limit** (% below the balance at midnight) per account in Settings → Risk Alerts (admins).
+- *Today* = trades closed since midnight on this PC + the open trades' current result. *Closed drawdown* = how far the balance is below what it was at the last midnight (this PC's clock), from closed trades only, so it starts from zero every day. Deposits and withdrawals don't count as gains or losses.
+- A warning at **80%** of a limit and another when it is **reached**, through the bell, pop-ups, ntfy and Telegram. The daily one comes at most once per level per day; the drawdown one also comes again after it has recovered below half the limit. Nothing is closed: these are alerts only.
 - A **Risk Today** card on Trades, below the list, shows each account against its limits with wavy progress bars.
 
 ### Reports and news heads-up

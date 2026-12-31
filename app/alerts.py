@@ -5,10 +5,10 @@ the bell, pop-ups on open pages, ntfy and Telegram (each user chooses which kind
 
 - Risk: limits are set per account in data/risk.json (Settings > Risk alerts). "Today" is trades closed since
   midnight on this PC plus the open trades' current result (equity minus balance). Closed drawdown is
-  how far the balance is below the highest one it had at midnight (this PC's clock); open trades do not count, and
-  neither does a high reached and lost again within one day. Demo accounts can have limits too, and
-  their alerts say "Demo". A warning comes at 80% of a limit and another when it is reached, each once:
-  the daily one once per day, the drawdown one again only after it has recovered below half the limit.
+  how far the balance is below what it was at the last midnight (this PC's clock), so it starts from zero every
+  day; open trades do not count. Demo accounts can have limits too, and their alerts say "Demo". A warning comes at
+  80% of a limit and another when it is reached, each once per day; the drawdown one also again after it has
+  recovered below half the limit.
 - Reports: a daily one about each Monday to Friday, and a week summary on Fridays, each at the user's time (this
   PC's clock). A time before noon means the day before: at midnight the report covers the day that just ended.
   Demo accounts are not in the reports.
@@ -111,38 +111,32 @@ def _is_transfer(deal: dict) -> bool:
     return "allint" in comment.lower() or not RESULT_COMMENT.search(comment)
 
 
-def closed_drawdown(balance: float, deals: list[dict], day_of, today) -> tuple[float, float]:
-    """How far the balance is below its highest midnight balance, in %, and that balance. Open trades do not count.
+def closed_drawdown(balance: float, deals: list[dict], since: float) -> tuple[float, float]:
+    """How far the balance is below what it was at midnight, in %, and that midnight balance. Open trades do not count.
 
-    day_of turns a deal's time into its day, and today is the day it is now, both as this PC's calendar has them.
-    A high reached during a day only counts if the balance still had it when that day ended.
+    since is that midnight, on the clock the deals are stamped with. The figure starts from zero every day.
 
-    Deposits and withdrawals are not results: a deposit raises the peak by the same amount, and a withdrawal lowers it
-    in proportion, so taking money out does not change the drawdown. An emptied account starts again at its next deposit.
+    Deposits and withdrawals are not results: a deposit raises the midnight balance by the same amount, and a withdrawal
+    lowers it in proportion, so taking money out does not change the drawdown. An emptied account starts again at its
+    next deposit.
     """
     moves = []
     for deal in sorted(deals, key=lambda deal: _num(deal.get("time"))):
-        if int(_num(deal.get("type"))) != CREDIT:
-            moves.append((day_of(_num(deal.get("time"))), _is_transfer(deal), sum(_num(deal.get(key)) for key in ("profit", "swap", "commission", "fee"))))
-    current = balance - sum(amount for _, _, amount in moves)  # what was there before the first known deal
-    peak = max(current, 0.0)
-    last = None
-    for day, transfer, amount in moves:
-        if last is not None and day != last:
-            peak = max(peak, current)  # midnight passed: the balance at that moment
-        last = day
+        if _num(deal.get("time")) >= since and int(_num(deal.get("type"))) != CREDIT:
+            moves.append((_is_transfer(deal), sum(_num(deal.get(key)) for key in ("profit", "swap", "commission", "fee"))))
+    current = balance - sum(amount for _, amount in moves)
+    midnight = max(current, 0.0)
+    for transfer, amount in moves:
         before, current = current, current + amount
         if transfer and before < 0.01:
-            peak = current
+            midnight = max(current, 0.0)
         elif transfer and amount > 0:
-            peak += amount
+            midnight += amount
         elif transfer:
-            peak *= max(current, 0.0) / before
-    if last != today:
-        peak = max(peak, current)
-    if peak < 0.01:
+            midnight *= max(current, 0.0) / before
+    if midnight < 0.01:
         return 0.0, 0.0
-    return min(100.0, max(0.0, peak - balance) / peak * 100), peak
+    return min(100.0, max(0.0, midnight - balance) / midnight * 100), midnight
 
 
 class Alerts:
@@ -194,7 +188,6 @@ class Alerts:
         """Today's result and closed drawdown of every account, with its limits and how close it is."""
         limits = self.limits.all()
         start = self.day_start(now)
-        today_date = self.local(now).date()
         offsets = self.offsets()
         rows = []
         for account in state.get("accounts") or []:
@@ -211,9 +204,7 @@ class Alerts:
             closed = sum(_num(t.get("net")) for t in trades if t.get("status") == "closed" and _num(t.get("close_time")) >= start)
             today = round(closed + floating, 2)
             offset = offsets.get(str(login), 0)
-            dd, peak = closed_drawdown(
-                balance, self.deals(login) if self.deals else [], lambda ts, offset=offset: self.local(ts - offset).date(), today_date
-            )
+            dd, midnight = closed_drawdown(balance, self.deals(login) if self.deals else [], start + offset)
             limit = limits.get(str(login), {})
             row = {
                 "login": login,
@@ -226,7 +217,7 @@ class Alerts:
                 "closed": round(closed, 2),
                 "today": today,
                 "drawdown": round(dd, 2),
-                "peak": round(peak, 2),
+                "midnight": round(midnight, 2),
                 "daily_loss": limit.get("daily_loss"),
                 "drawdown_pct": limit.get("drawdown_pct"),
                 "daily_used": None,
@@ -253,7 +244,7 @@ class Alerts:
             key = str(row["login"])
             seen = risk.setdefault(key, {"day": today, "daily": 0, "drawdown": 0})
             if seen.get("day") != today:
-                seen.update(day=today, daily=0)
+                seen.update(day=today, daily=0, drawdown=0)
             if not row["live"]:
                 continue  # a closed terminal's figures are old: say nothing until it is back
             for what, used, value, limit in (
@@ -275,7 +266,7 @@ class Alerts:
                     "login": row["login"],
                     "currency": row["currency"],
                     "balance": row["balance"],
-                    "peak": row["peak"],
+                    "midnight": row["midnight"],
                     "floating": row["floating"],
                     "closed": row["closed"],
                 }
