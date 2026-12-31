@@ -5,7 +5,8 @@ the bell, pop-ups on open pages, ntfy and Telegram (each user chooses which kind
 
 - Risk: limits are set per account in data/risk.json (Settings > Risk alerts). "Today" is trades closed since
   midnight on this PC plus the open trades' current result (equity minus balance). Closed drawdown is
-  how far the balance is below its highest point; open trades do not count. Demo accounts can have limits too, and
+  how far the balance is below the highest one it had at midnight (this PC's clock); open trades do not count, and
+  neither does a high reached and lost again within one day. Demo accounts can have limits too, and
   their alerts say "Demo". A warning comes at 80% of a limit and another when it is reached, each once:
   the daily one once per day, the drawdown one again only after it has recovered below half the limit.
 - Reports: a daily one about each Monday to Friday, and a week summary on Fridays, each at the user's time (this
@@ -110,8 +111,11 @@ def _is_transfer(deal: dict) -> bool:
     return "allint" in comment.lower() or not RESULT_COMMENT.search(comment)
 
 
-def closed_drawdown(balance: float, deals: list[dict]) -> tuple[float, float]:
-    """How far the balance is below its peak, in %, and that peak. Open trades do not count.
+def closed_drawdown(balance: float, deals: list[dict], day_of, today) -> tuple[float, float]:
+    """How far the balance is below its highest midnight balance, in %, and that balance. Open trades do not count.
+
+    day_of turns a deal's time into its day, and today is the day it is now, both as this PC's calendar has them.
+    A high reached during a day only counts if the balance still had it when that day ended.
 
     Deposits and withdrawals are not results: a deposit raises the peak by the same amount, and a withdrawal lowers it
     in proportion, so taking money out does not change the drawdown. An emptied account starts again at its next deposit.
@@ -119,10 +123,14 @@ def closed_drawdown(balance: float, deals: list[dict]) -> tuple[float, float]:
     moves = []
     for deal in sorted(deals, key=lambda deal: _num(deal.get("time"))):
         if int(_num(deal.get("type"))) != CREDIT:
-            moves.append((_is_transfer(deal), sum(_num(deal.get(key)) for key in ("profit", "swap", "commission", "fee"))))
-    current = balance - sum(amount for _, amount in moves)  # what was there before the first known deal
+            moves.append((day_of(_num(deal.get("time"))), _is_transfer(deal), sum(_num(deal.get(key)) for key in ("profit", "swap", "commission", "fee"))))
+    current = balance - sum(amount for _, _, amount in moves)  # what was there before the first known deal
     peak = max(current, 0.0)
-    for transfer, amount in moves:
+    last = None
+    for day, transfer, amount in moves:
+        if last is not None and day != last:
+            peak = max(peak, current)  # midnight passed: the balance at that moment
+        last = day
         before, current = current, current + amount
         if transfer and before < 0.01:
             peak = current
@@ -130,7 +138,8 @@ def closed_drawdown(balance: float, deals: list[dict]) -> tuple[float, float]:
             peak += amount
         elif transfer:
             peak *= max(current, 0.0) / before
-        peak = max(peak, current, 0.0)
+    if last != today:
+        peak = max(peak, current)
     if peak < 0.01:
         return 0.0, 0.0
     return min(100.0, max(0.0, peak - balance) / peak * 100), peak
@@ -185,6 +194,8 @@ class Alerts:
         """Today's result and closed drawdown of every account, with its limits and how close it is."""
         limits = self.limits.all()
         start = self.day_start(now)
+        today_date = self.local(now).date()
+        offsets = self.offsets()
         rows = []
         for account in state.get("accounts") or []:
             login = account.get("login")
@@ -199,7 +210,10 @@ class Alerts:
                 floating = _num(equity) - balance
             closed = sum(_num(t.get("net")) for t in trades if t.get("status") == "closed" and _num(t.get("close_time")) >= start)
             today = round(closed + floating, 2)
-            dd, peak = closed_drawdown(balance, self.deals(login) if self.deals else [])
+            offset = offsets.get(str(login), 0)
+            dd, peak = closed_drawdown(
+                balance, self.deals(login) if self.deals else [], lambda ts, offset=offset: self.local(ts - offset).date(), today_date
+            )
             limit = limits.get(str(login), {})
             row = {
                 "login": login,
