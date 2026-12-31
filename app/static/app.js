@@ -6649,7 +6649,7 @@ function openExportMenu(open) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Risk: today's result and closed drawdown against the limits, on the Trades page and in Settings.
+// Risk: today's result and drawdown against the limits, on the Trades page and in Settings.
 // ---------------------------------------------------------------------------------------------
 let riskState = null;
 let riskLoadedAt = 0;
@@ -6693,7 +6693,7 @@ function riskLines(row) {
   if (row.drawdown_pct) {
     const level = riskLevel(row.drawdown_used);
     out.push(`<div class="risk-line ${level}">
-      <div class="risk-label"><span>Closed drawdown</span><strong class="${row.drawdown > 0 ? "loss" : ""}">${row.drawdown.toFixed(1)}%</strong><small>of ${row.drawdown_pct}% limit</small></div>
+      <div class="risk-label"><span>Drawdown today</span><strong class="${row.drawdown > 0 ? "loss" : ""}">${row.drawdown.toFixed(1)}%</strong><small>of ${row.drawdown_pct}% limit</small></div>
       <div class="risk-high">Balance at midnight ${esc(amount("balance", row.midnight, row.currency))}</div>
       ${wavyBar(row.drawdown_used, level)}
     </div>`);
@@ -6728,9 +6728,9 @@ function renderRiskSettings() {
   if (box.contains(document.activeElement) && document.activeElement.tagName === "INPUT") return; // don't wipe what is being typed
   const edit = riskState.can_edit;
   box.innerHTML = rows.map((row) => `<form class="risk-row" data-risk-login="${esc(row.login)}">
-    <div class="risk-row-head"><b>${esc(row.login)}</b>${row.demo ? `<em class="demo-tag">Demo</em>` : ""}${row.name ? `<span>${esc(row.name)}</span>` : ""}<small>Today ${esc(amount("pnl", row.today, row.currency))} · closed drawdown ${row.drawdown.toFixed(1)}% · balance at midnight ${esc(amount("balance", row.midnight, row.currency))}</small></div>
+    <div class="risk-row-head"><b>${esc(row.login)}</b>${row.demo ? `<em class="demo-tag">Demo</em>` : ""}${row.name ? `<span>${esc(row.name)}</span>` : ""}<small>Today ${esc(amount("pnl", row.today, row.currency))} · drawdown today ${row.drawdown.toFixed(1)}% · balance at midnight ${esc(amount("balance", row.midnight, row.currency))}</small></div>
     <label>Daily loss limit (${esc(row.currency)})<input name="daily_loss" type="number" inputmode="decimal" min="0" step="any" placeholder="Off" value="${row.daily_loss == null ? "" : esc(row.daily_loss)}" ${edit ? "" : "disabled"}/></label>
-    <label>Closed drawdown limit (%)<input name="drawdown_pct" type="number" inputmode="decimal" min="0" max="100" step="any" placeholder="Off" value="${row.drawdown_pct == null ? "" : esc(row.drawdown_pct)}" ${edit ? "" : "disabled"}/></label>
+    <label>Drawdown today limit (%)<input name="drawdown_pct" type="number" inputmode="decimal" min="0" max="100" step="any" placeholder="Off" value="${row.drawdown_pct == null ? "" : esc(row.drawdown_pct)}" ${edit ? "" : "disabled"}/></label>
     ${edit ? `<button type="submit" class="btn filled">Save</button>` : ""}
   </form>`).join("") + (edit ? "" : `<p class="sub">Only an admin can change the limits.</p>`);
 }
@@ -7473,7 +7473,7 @@ const CMD_ITEMS = [
   { q: "notifications alerts bell", label: "Notification settings", hint: "", go: () => goTo("settings", "#settings-notify") },
   { q: "kill switch stop pause resume restart close all emergency", label: "Kill switch", hint: "", go: () => goTo("log", "#kill-card") },
   { q: "review queue unreviewed no note tag rating", label: "Review queue", hint: "", go: () => goTo("log", "#review-queue") },
-  { q: "risk today daily loss closed drawdown", label: "Risk today", hint: "", go: () => goTo("log", "#risk-card") },
+  { q: "risk today daily loss closed drawdown today", label: "Risk today", hint: "", go: () => goTo("log", "#risk-card") },
   { q: "day journal daily note plan review", label: "Day journal", hint: "", go: () => goDay(dayKey(Date.now() / 1000)) },
   { q: "setups mistakes lists template", label: "Setups, mistakes and template", hint: "", go: () => goTo("settings", "#set-writing") },
   { q: "bot names magic number ea expert", label: "Bot names", hint: "", go: () => goTo("settings", "#set-bots") },
