@@ -659,7 +659,7 @@ function renderAccountSwitch() {
   const stamp = `${book}|${keys.join("|")}`;
   if (el.dataset.stamp !== stamp) {
     el.dataset.stamp = stamp;
-    const buttons = [`<button type="button" class="switch-btn" data-account="all" aria-pressed="false">${allAccountsLabel()}</button>`];
+    const buttons = [`<button type="button" class="switch-btn" data-account="all" aria-pressed="false" aria-label="${allAccountsLabel()}">All accounts</button>`]; // same short label in both books, so the row fits a phone
     for (const account of state.accounts) {
       const key = accountKey(account);
       const hint = [account.name, account.server].filter(Boolean).join(" · ");
